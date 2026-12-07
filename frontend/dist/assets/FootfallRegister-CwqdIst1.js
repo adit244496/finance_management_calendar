@@ -1,0 +1,1 @@
+import{t as e}from"./AllProjects-DQiuvN9D.js";import{t}from"./jsx-runtime-CK4DonMK.js";var n=t();function r(){return(0,n.jsx)(e,{kind:`footfall`})}export{r as default};

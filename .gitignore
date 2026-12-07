@@ -1,0 +1,29 @@
+# Secrets and local settings
+.env
+*.env
+!.env.example
+!deploy/env.production.example
+
+# Local data (database file, uploads, logs, secret key, backups)
+backend/instance/
+data/
+*.db
+*.dump
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Node
+frontend/node_modules/
+
+# Build / packaging output (frontend/dist is kept on purpose: the server can run without Node)
+finance_management_calendar.tar.gz
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
