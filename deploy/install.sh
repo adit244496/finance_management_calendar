@@ -154,7 +154,7 @@ sudo systemctl restart "$SERVICE"
 
 printf '    waiting for the app on 127.0.0.1:%s ' "$APP_PORT"
 for _ in $(seq 1 30); do
-    if curl -fsS -o /dev/null "http://127.0.0.1:$APP_PORT/"; then break; fi
+    if curl -fs -o /dev/null "http://127.0.0.1:$APP_PORT/"; then break; fi
     printf '.'; sleep 1
 done
 echo
