@@ -20,6 +20,17 @@ Ports used by apps on this VM behind Nginx:
 This VM hosts other apps on ports 80, 8080, 8081 and more. Never remove or edit their files in
 `/etc/nginx/sites-enabled/`.
 
+## Quick way: one script
+Once the code is cloned (step 3) and `backend/.env` is filled in:
+```bash
+cd ~/finance_management_calendar/finance_management_calendar
+bash deploy/install.sh
+```
+It runs steps 1-6 below by itself: virtualenv and packages, port check, PostgreSQL role and database,
+tables, systemd service, nginx site (tested, rolled back on error) and the HTTPS certificate. It is safe to
+run again and only creates or changes the `neofacility` files, service and database. The steps below are
+the same work done by hand.
+
 ## 0. DNS and ports
 - Add a DNS **A record**: `neofacility.ambujaneotia.com` -> `4.224.153.24`. Check it with `nslookup neofacility.ambujaneotia.com`.
 - Azure NSG: **80** and **443** are already open. Do **not** open 8020 or 5432.
