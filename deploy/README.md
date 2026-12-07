@@ -1,180 +1,129 @@
-# Deploying Facility DSR on the existing Linux server
+# Deploying on the Azure VM (Ubuntu)
 
-Runs next to the other apps without touching them:
+Server: `4.224.153.24`, user `srvadmin`, code at `/home/srvadmin/finance_management_calendar/finance_management_calendar`,
+virtualenv at `backend/venv`. If any of these differ, edit `neofacility.service` before installing it.
 
-- **Waitress** (the app's own server) listens on `127.0.0.1:5010`, so it can't be reached directly from outside.
-- **nginx** adds one new site for a sub-domain and passes requests to that port.
-- **systemd** runs the app as `finance-management-calendar`: it starts at boot and restarts after a crash.
-- **PostgreSQL** gets its own user and database.
-- Uploads, logs and backups go in `~/finance_management_calendar/data`, outside the code folders.
+Azure only lets ports 80, 443 and 8080 in, and other sites already use them, so this app shares 80/443 by
+hostname (`neofacility.ambujaneotia.com`, DNS A record -> 4.224.153.24) with Let's Encrypt HTTPS:
 
-Layout on the server:
+| What | Address |
+|---|---|
+| Web app and API (one Flask/Waitress process) | `https://neofacility.ambujaneotia.com` -> Waitress on `127.0.0.1:8020` |
 
-```
-/home/srvadmin/finance_management_calendar/
-├── backend/          (code; backend/.env holds the settings)
-├── frontend/dist/    (built web app, served by the backend)
-├── deploy/           (these files)
-├── venv/             (Python packages, created by deploy.sh)
-└── data/             (uploads, logs, backups: back this up)
-```
+Ports used by apps on this VM behind Nginx:
 
-> The app must be at the **root of its own host name** (for example `dsr.yourcompany.com`). It uses `/api`,
-> `/sw.js` and `/manifest.webmanifest`, so it can't sit under a path such as `https://server/dsr/`.
-> With no sub-domain available, see "No sub-domain" at the end.
+| Port | App |
+|---|---|
+| 8019 | broker-api (`neocp.ambujaneotia.com`) |
+| **8020** | **Facility DSR (`neofacility.ambujaneotia.com`)** |
 
----
+This VM hosts other apps on ports 80, 8080, 8081 and more. Never remove or edit their files in
+`/etc/nginx/sites-enabled/`.
 
-## 1. Check the server (once)
+## 0. DNS and ports
+- Add a DNS **A record**: `neofacility.ambujaneotia.com` -> `4.224.153.24`. Check it with `nslookup neofacility.ambujaneotia.com`.
+- Azure NSG: **80** and **443** are already open. Do **not** open 8020 or 5432.
+- Make sure 8020 is free on the VM; no output means it's free:
+  ```bash
+  sudo ss -ltnp | grep ':8020 '
+  ```
+  If something already uses it, pick another port and change it in `backend/.env` (`PORT`) and in
+  `deploy/nginx-neofacility.conf` (every `127.0.0.1:8020`).
 
+## 1. Packages
+Already installed for the broker app; this only adds anything missing:
 ```bash
-# Is the port free? No output means it's free. Otherwise pick another and use it everywhere below.
-sudo ss -ltnp | grep ':5010 '
-
-python3 --version          # 3.10 or newer
-sudo apt install -y python3-venv python3-dev libpq-dev curl   # if missing
-nginx -v
-psql --version             # PostgreSQL already there? Otherwise: sudo apt install -y postgresql
+sudo apt update
+sudo apt install -y nginx postgresql python3-venv python3-dev libpq-dev curl
 ```
 
-Node.js is **optional** on the server. `pack.ps1` builds the frontend on your PC. If the server has Node 20.19+,
-`deploy.sh` rebuilds it there instead.
-
-## 2. Create the database (once)
-
+## 2. Database
 ```bash
 sudo -u postgres psql
 ```
 ```sql
-CREATE USER facility_dsr WITH PASSWORD 'a-strong-password';
+CREATE USER facility_dsr WITH PASSWORD 'choose-a-strong-password';
 CREATE DATABASE facility_dsr OWNER facility_dsr ENCODING 'UTF8' TEMPLATE template0;
 \q
 ```
+The app creates its tables, default roles and masters, and the first admin on its first start.
 
-The app creates its own tables on first start.
-
-## 3. Upload the code
-
-On your **Windows PC**, in the project folder:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File deploy\pack.ps1
-scp finance_management_calendar.tar.gz srvadmin@SERVER:~/
-```
-
-On the **server**:
-
-```bash
-tar -xzf ~/finance_management_calendar.tar.gz -C ~/finance_management_calendar
-cd ~/finance_management_calendar
-sed -i 's/\r$//' deploy/deploy.sh      # only needed if the file picked up Windows line endings
-```
-
-(WinSCP works too: upload `backend`, `frontend` without `node_modules`, `deploy` and `requirements.txt`.
-Never upload your PC's `backend/.env` or `backend/instance`.)
-
-## 4. Settings and first install
-
+## 3. Code and settings
 ```bash
 cd ~/finance_management_calendar
-bash deploy/deploy.sh          # the first run creates backend/.env from the template and stops
+git clone https://github.com/adit244496/finance_management_calendar.git
+cd finance_management_calendar
+bash deploy/deploy.sh          # first run: creates backend/.env from deploy/env.production.example and stops
 nano backend/.env
 ```
-
-Fill in:
-
-| Setting | Value |
-|---|---|
-| `SECRET_KEY` | output of `python3 -c "import secrets; print(secrets.token_urlsafe(64))"` |
-| `DB_PASSWORD` | the password from step 2 |
-| `ADMIN_PASSWORD` | first admin password (must be changed at first sign-in) |
-| `PORT` | `5010`, or the free port you picked |
-| `APP_BASE_URL`, `CORS_ORIGINS` | `https://dsr.yourcompany.com` |
-
-```bash
-bash deploy/deploy.sh          # installs packages, checks the database, creates the tables
+Values to set in `backend/.env`. Port, domain, data folder and proxy settings are already filled in.
+```ini
+SECRET_KEY=        # python3 -c "import secrets; print(secrets.token_urlsafe(64))"
+DB_PASSWORD=       # the password from step 2
+ADMIN_PASSWORD=    # first sign-in as "admin"; it must be changed then
 ```
-
-## 5. Run it as a service (once)
-
-If your user, folder or port differ, edit the paths in `deploy/finance-management-calendar.service` first.
+`APP_ENV=production` refuses to start without a real `SECRET_KEY`. `journalctl -u neofacility` shows why.
 
 ```bash
-sudo cp deploy/finance-management-calendar.service /etc/systemd/system/
+bash deploy/deploy.sh          # venv + packages, database check (creates the tables)
+```
+Uploads, photos, logs and backups go in `~/finance_management_calendar/data`, outside the git checkout.
+
+## 4. Frontend
+`frontend/dist` (the built web app) is committed to git and served by the backend: nothing to do on the
+server, and no Node.js needed. After a frontend change, run `npm run build` in `frontend/` on your laptop,
+then commit and push.
+
+## 5. Run it as a service
+```bash
+sudo cp deploy/neofacility.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now finance-management-calendar
-sudo systemctl status finance-management-calendar
-curl -I http://127.0.0.1:5010/          # should answer 200
+sudo systemctl enable --now neofacility
+systemctl status neofacility             # should say active (running)
+curl -I http://127.0.0.1:8020/           # HTTP/1.1 200 OK
 ```
 
-## 6. nginx + HTTPS (once)
-
-1. Point a DNS record for `dsr.yourcompany.com` at this server.
-2. Edit `deploy/nginx-finance-management-calendar.conf`: replace `dsr.example.com` with your host name, and `5010` with your port if you changed it.
-3. Install the site:
-
+## 6. Nginx
 ```bash
-sudo cp deploy/nginx-finance-management-calendar.conf /etc/nginx/sites-available/finance-management-calendar
-sudo ln -s /etc/nginx/sites-available/finance-management-calendar /etc/nginx/sites-enabled/
-sudo nginx -t && sudo systemctl reload nginx      # nginx -t checks every site, so the other apps are safe
-sudo certbot --nginx -d dsr.yourcompany.com        # HTTPS certificate + redirect
+cd ~/finance_management_calendar/finance_management_calendar
+sudo cp deploy/neofacility-proxy.conf /etc/nginx/snippets/neofacility-proxy.conf
+sudo cp deploy/nginx-neofacility.conf /etc/nginx/sites-available/neofacility
+sudo ln -sf /etc/nginx/sites-available/neofacility /etc/nginx/sites-enabled/neofacility
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d neofacility.ambujaneotia.com
 ```
+Check from your laptop: `https://neofacility.ambujaneotia.com` should show the sign-in page. Sign in as `admin`, then
+set the mail server under **Administration -> Email reports -> Mail server**.
 
-HTTPS is needed for the installable phone and desktop app (PWA) and secure sign-in.
-
-Open `https://dsr.yourcompany.com` and sign in as `admin`. Then set the mail server under
-**Administration → Email reports → Mail server**.
-
----
-
-## Updating later
-
-```powershell
-# PC
-powershell -ExecutionPolicy Bypass -File deploy\pack.ps1
-scp finance_management_calendar.tar.gz srvadmin@SERVER:~/
-```
+## Updating after a code change
 ```bash
-# server
-tar -xzf ~/finance_management_calendar.tar.gz -C ~/finance_management_calendar
-bash ~/finance_management_calendar/deploy/deploy.sh    # packages, schema update, restart, health check
+cd ~/finance_management_calendar/finance_management_calendar && git pull
+bash deploy/deploy.sh      # packages, schema update (additive only), restart, health check
 ```
+If `deploy/nginx-neofacility.conf` or `neofacility-proxy.conf` changed, repeat the copy lines of step 6 and run
+`sudo nginx -t && sudo systemctl reload nginx`.
 
-`backend/.env`, `data/` and `venv/` are kept. Database changes are additive only.
-
-## Day-to-day
-
+## Logs
 ```bash
-sudo systemctl restart finance-management-calendar
-sudo journalctl -u finance-management-calendar -f            # live service output
-tail -f ~/finance_management_calendar/data/logs/app.log      # app log
+journalctl -u neofacility -f                                   # service output
+tail -f ~/finance_management_calendar/data/logs/app.log        # app log
+tail -f /var/log/nginx/neofacility.error.log                   # nginx
 ```
 
 ## Backups
-
-Back up the database and the `data/` folder (photos, documents). For example, a nightly crontab entry
-(`crontab -e`):
-
-```cron
-30 1 * * * pg_dump -h localhost -U facility_dsr -F c -f /home/srvadmin/backups/facility_dsr_$(date +\%F).dump facility_dsr && tar -czf /home/srvadmin/backups/facility_data_$(date +\%F).tgz -C /home/srvadmin/finance_management_calendar data
+Nightly database dump and data folder (`crontab -e`):
 ```
-
-Create `/home/srvadmin/backups` first. To run `pg_dump` without a password prompt, put the password in
-`~/.pgpass` (`localhost:5432:facility_dsr:facility_dsr:PASSWORD`, then `chmod 600 ~/.pgpass`).
-
-## No sub-domain
-
-If no DNS name can be added, give the app its own port in nginx. Change `listen 80;` to `listen 8085;`
-(any free port), set `server_name _;`, open that port in the firewall (`sudo ufw allow 8085/tcp`) and use
-`http://SERVER-IP:8085` in `APP_BASE_URL` and `CORS_ORIGINS`. It works, but without HTTPS the app can't be
-installed as a PWA.
+15 2 * * * pg_dump -U facility_dsr -h localhost -F c -f /home/srvadmin/backups/facility_dsr_$(date +\%F).dump facility_dsr
+30 2 * * * tar -czf /home/srvadmin/backups/facility_data_$(date +\%F).tgz -C /home/srvadmin/finance_management_calendar data
+```
+Run `mkdir -p ~/backups` first (it may already exist for the broker app). Add a `~/.pgpass` line
+(`localhost:5432:facility_dsr:facility_dsr:<password>`, mode 600).
 
 ## Troubleshooting
-
 | Symptom | Check |
 |---|---|
-| Service won't start | `sudo journalctl -u finance-management-calendar -n 100`, usually a DB password or `SECRET_KEY` problem |
-| `502 Bad Gateway` | the service is down, or the port in nginx doesn't match `PORT` in `.env` |
-| `413 Request Entity Too Large` | another nginx config overrides `client_max_body_size` |
-| Address already in use | another app uses the port: pick a new `PORT`, update the nginx `upstream` |
-| Users see an old version after an update | hard refresh (Ctrl+F5); `/sw.js` is served uncached, so it clears up on the next visit |
+| `502 Bad Gateway` | `systemctl status neofacility`; the port in nginx must match `PORT` in `backend/.env` |
+| Service keeps restarting | `journalctl -u neofacility -n 100`: usually the DB password or `SECRET_KEY` |
+| `Address already in use` | another app took 8020: choose a new port (step 0) |
+| `413 Request Entity Too Large` | `client_max_body_size` in the site file |
+| Users see an old version after an update | Ctrl+F5 once; `/sw.js` is never cached, so it clears on the next visit |

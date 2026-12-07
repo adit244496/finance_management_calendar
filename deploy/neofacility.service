@@ -1,0 +1,33 @@
+# systemd unit for Facility DSR (neofacility.ambujaneotia.com).
+# Install:  sudo cp deploy/neofacility.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now neofacility
+# Logs:     journalctl -u neofacility -f
+#
+# Paths assume the code is at /home/srvadmin/finance_management_calendar/finance_management_calendar and the
+# virtualenv is backend/venv. Change WorkingDirectory/ExecStart if yours differ. WorkingDirectory must be
+# backend/: the app reads backend/.env from there.
+#
+# Ports on this VM: 8019 = broker-api, 8020 = this app. Only Nginx (same machine) talks to it;
+# port 8020 stays closed to the internet. HOST / PORT / THREADS come from backend/.env.
+
+[Unit]
+Description=Ambuja Neotia Facility DSR (Flask / Waitress)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=srvadmin
+Group=srvadmin
+WorkingDirectory=/home/srvadmin/finance_management_calendar/finance_management_calendar/backend
+ExecStart=/home/srvadmin/finance_management_calendar/finance_management_calendar/backend/venv/bin/python main.py
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+Environment=PYTHONUNBUFFERED=1
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
