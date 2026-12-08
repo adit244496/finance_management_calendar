@@ -29,6 +29,7 @@ const PAGES = {
   EntryAlerts: () => import('./pages/admin/EntryAlerts'),
   AiAssistant: () => import('./pages/admin/AiAssistant'),
   BulkUpload: () => import('./pages/admin/BulkUpload'),
+  PastData: () => import('./pages/PastData'),
   Companies: () => import('./pages/admin/Companies'),
   ComplianceRequirements: () => import('./pages/admin/ComplianceRequirements'),
   Compliance: () => import('./pages/compliance/Compliance'),
@@ -52,6 +53,7 @@ const EmailReports = lazy(PAGES.EmailReports)
 const EntryAlerts = lazy(PAGES.EntryAlerts)
 const AiAssistant = lazy(PAGES.AiAssistant)
 const BulkUpload = lazy(PAGES.BulkUpload)
+const PastData = lazy(PAGES.PastData)
 const Companies = lazy(PAGES.Companies)
 const ComplianceRequirements = lazy(PAGES.ComplianceRequirements)
 const Compliance = lazy(PAGES.Compliance)
@@ -137,7 +139,7 @@ function usePrefetchPages(signedIn) {
 }
 
 export default function App() {
-  const { has, can, user } = useApp()
+  const { has, can, user, isAdmin } = useApp()
   usePrefetchPages(!!user && !user.must_change_password)
   const need = (perm, el) => <Guard allow={has(perm)}><Page>{el}</Page></Guard>
   return (
@@ -175,6 +177,7 @@ export default function App() {
         <Route path="admin/email-reports" element={need('email_reports.manage', <EmailReports />)} />
         <Route path="admin/entry-alerts" element={need('alerts.manage', <EntryAlerts />)} />
         <Route path="admin/ai-assistant" element={need('ai.manage', <AiAssistant />)} />
+        <Route path="past-data" element={<Guard allow={isAdmin}><Page><PastData /></Page></Guard>} />
         <Route path="admin/bulk-upload" element={<Guard allow={has('bulk.upload', 'users.manage')}><Page><BulkUpload /></Page></Guard>} />
         <Route path="admin/companies" element={<Guard allow={has('renewals.manage', 'masters.manage')}><Page><Companies /></Page></Guard>} />
         <Route path="admin/compliance-requirements" element={<Guard allow={has('renewals.manage', 'masters.manage')}><Page><ComplianceRequirements /></Page></Guard>} />

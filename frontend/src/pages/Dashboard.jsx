@@ -31,51 +31,86 @@ function MaintenanceCharts({ ch, many }) {
   const sys = ch.by_system.slice(0, 10)
   const malls = [...ch.by_mall].filter((m) => m.compliance != null).sort((a, b) => a.compliance - b.compliance)
   return (
-    <div className="chart-grid">
-      <ChartCard integer title="PPM jobs by month" subtitle="Jobs due each month: done on time, done late, not done" type="bar" stacked
+    <div className="chart-grid dash-charts">
+      <ChartCard values integer title="PPM jobs by month" subtitle="Jobs due each month: done on time, done late, not done" type="bar" stacked
         labels={months} valueFormat={numFmt} datasets={[
           { label: 'Done on time', data: ch.months.map((m) => m.on_time), color: COLORS.good },
           { label: 'Done late', data: ch.months.map((m) => m.late), color: COLORS.warning },
           { label: 'Not done', data: ch.months.map((m) => m.not_done), color: COLORS.critical }]} />
-      <ChartCard title="PPM compliance by month" subtitle="Done ÷ due" type="line" labels={months} valueFormat={pctFmt} yMax={100}
+      <ChartCard values title="PPM compliance by month" subtitle="Done ÷ due" type="line" labels={months} valueFormat={pctFmt} yMax={100}
         datasets={[{ label: 'Compliance %', data: ch.months.map((m) => m.compliance) }]} />
-      <ChartCard integer title="PPM by equipment system" subtitle="Jobs due in the last 90 days" type="bar" horizontal stacked
+      <ChartCard values integer title="PPM by equipment system" subtitle="Jobs due in the last 90 days" type="bar" horizontal stacked
         labels={sys.map((x) => x.system)} valueFormat={numFmt} height={Math.max(220, sys.length * 34)}
         emptyText="No PPM jobs due in the last 90 days" datasets={[
           { label: 'Done', data: sys.map((x) => x.done), color: COLORS.good },
           { label: 'Not done', data: sys.map((x) => x.not_done), color: COLORS.critical }]} />
-      <ChartCard integer title="Workload – next 4 weeks" subtitle="Open jobs due each week (from this Monday)" type="bar" stacked
+      <ChartCard values integer title="Workload – next 4 weeks" subtitle="Open jobs due each week (from this Monday)" type="bar" stacked
         labels={ch.weeks.map((w) => `w/c ${fmtDate(w.week, { day: 'numeric', month: 'short' })}`)} valueFormat={numFmt}
         emptyText="Nothing due in the next four weeks" datasets={[
           { label: 'PPM', data: ch.weeks.map((w) => w.ppm) },
           { label: 'Breakdowns & extra servicing', data: ch.weeks.map((w) => w.other) }]} />
-      <ChartCard integer title="Breakdowns by month" subtitle="Breakdowns reported" type="bar" labels={months} valueFormat={numFmt}
+      <ChartCard values integer title="Breakdowns by month" subtitle="Breakdowns reported" type="bar" labels={months} valueFormat={numFmt}
         emptyText="No breakdowns reported" datasets={[{ label: 'Breakdowns', data: ch.months.map((m) => m.breakdowns), color: COLORS.critical }]} />
       {many && (
-        <ChartCard title="PPM compliance by project" subtitle="Last 90 days" type="bar" horizontal labels={malls.map((m) => m.mall)}
+        <ChartCard values title="PPM compliance by project" subtitle="Last 90 days" type="bar" horizontal labels={malls.map((m) => m.mall)}
           valueFormat={pctFmt} yMax={100} datasets={[{ label: 'Compliance %', data: malls.map((m) => m.compliance) }]} />
       )}
+      <ChartCard values integer title="Overdue jobs by equipment system" subtitle="Open jobs past their due date" type="bar" horizontal
+        labels={(ch.overdue_by_system || []).map((x) => x.system)} valueFormat={numFmt} height={Math.max(220, (ch.overdue_by_system || []).length * 30)}
+        emptyText="No overdue jobs" datasets={[{ label: 'Overdue jobs', data: (ch.overdue_by_system || []).map((x) => x.overdue), color: COLORS.critical }]} />
+      <ChartCard values integer title="How long jobs are overdue" subtitle="Open overdue jobs by days past the due date" type="bar"
+        labels={(ch.overdue_age || []).map((x) => x.age)} valueFormat={numFmt} emptyText="No overdue jobs"
+        datasets={[{ label: 'Overdue jobs', data: (ch.overdue_age || []).map((x) => x.jobs), color: COLORS.critical }]} />
+      <ChartCard values integer title="PPM by frequency" subtitle="Jobs due in the last 90 days" type="bar" stacked
+        labels={(ch.by_frequency || []).map((x) => x.frequency)} valueFormat={numFmt} emptyText="No PPM jobs due in the last 90 days" datasets={[
+          { label: 'Done', data: (ch.by_frequency || []).map((x) => x.done), color: COLORS.good },
+          { label: 'Not done', data: (ch.by_frequency || []).map((x) => x.not_done), color: COLORS.critical }]} />
     </div>
   )
 }
 
+/** Where each KPI card leads: the module's report for the dashboard's projects and dates (a card about one day or
+ *  one project narrows to it). Reports read ?malls=, ?from= / ?to= (Equipment: ?view=status&date=&only=). */
+function reportLinks(mall, from, to, malls) {
+  const one = mall === 'all' ? '' : String(mall)
+  const eqDate = [to, addDaysISO(todayISO(), -1)].sort()[0]  // equipment status is reported for the previous day
+  const url = (path, p) => {
+    const s = new URLSearchParams()
+    Object.entries(p).forEach(([k, v]) => v && s.set(k, v))
+    const q = s.toString()
+    return q ? `${path}?${q}` : path
+  }
+  return {
+    ff: (x = {}) => url('/reports/footfall', { malls: one, from, to, ...x }),
+    mp: (x = {}) => url('/reports/manpower-week', { malls: one, from, to, ...x }),
+    eq: (x = {}) => url('/reports/equipment', { malls: one, from, to, ...x }),
+    eqNow: (x = {}) => url('/reports/equipment', { malls: one, view: 'status', date: eqDate, ...x }),
+    day: (d) => ({ from: d, to: d }),
+    project: (name) => ({ malls: String((malls || []).find((m) => m.name === name)?.id || one) }),
+  }
+}
+
 /** AMC / PPM KPIs and overdue jobs for the dashboard's mall choice (all my malls, or one). */
 function MaintenanceSection({ mall, showKpis }) {
+  const { user, setMallId } = useApp()
   const [v, setV] = useState(0)
   const [task, setTask] = useState(null)
   const { data } = useFetch('/maintenance/summary', { mall_id: mall, v })
   if (!data) return null
   const c = data.counts
   const many = Object.keys(data.malls || {}).length > 1
+  // cards open the schedule list (all my projects or the chosen one), the monthly sheet or breakdowns (one project)
+  const sch = (p) => `/maintenance/schedules?${new URLSearchParams(Object.entries({ view: 'list', malls: mall === 'all' ? '' : String(mall), ...p }).filter(([, x]) => x))}`
+  const pickMall = mall === 'all' ? undefined : () => setMallId(Number(mall))
   return (
     <Section title={<>AMC / PPM maintenance <Tip text={`${GLOSSARY.AMC}. ${GLOSSARY.PPM}.`} /></>} note="Open a job to fill its PPM form · daily jobs are on the Calendar">
       {showKpis && <div className="kpi-row">
-        <Kpi label="Overdue jobs" value={c.overdue} status={c.overdue ? 'critical' : 'good'} hint="Past due date, not done" />
-        <Kpi label="Due this week" value={c.due_this_week} hint="Until Sunday" />
-        <Kpi label="Waiting for me" value={c.mine} hint="Due / overdue jobs you can complete" />
-        <Kpi label="Done this month" value={c.done_this_month} />
-        <Kpi label="Open breakdowns" value={c.open_breakdowns} status={c.open_breakdowns ? 'warning' : null} />
-        <Kpi label="PPM compliance (90 days)" value={fmtPct(c.compliance_90d)} hint="Done ÷ due" />
+        <Kpi label="Overdue jobs" value={c.overdue} status={c.overdue ? 'critical' : 'good'} hint="Past due date, not done" to={sch({ status: 'overdue' })} />
+        <Kpi label="Due this week" value={c.due_this_week} hint="Until Sunday" to={sch({ status: 'due' })} />
+        <Kpi label="Waiting for me" value={c.mine} hint="Due / overdue jobs you can complete" to={sch({ status: 'open', person: user?.id ? String(user.id) : '' })} />
+        <Kpi label="Done this month" value={c.done_this_month} to="/maintenance/schedules?view=month&show=done" onClick={pickMall} />
+        <Kpi label="Open breakdowns" value={c.open_breakdowns} status={c.open_breakdowns ? 'warning' : null} to="/maintenance/requests" onClick={pickMall} />
+        <Kpi label="PPM compliance (90 days)" value={fmtPct(c.compliance_90d)} hint="Done ÷ due" to="/maintenance/schedules?view=month" onClick={pickMall} />
       </div>}
       {data.charts && <MaintenanceCharts ch={data.charts} many={many} />}
       {data.overdue.length > 0 && (
@@ -103,12 +138,12 @@ function ComplianceSection({ showKpis }) {
   return (
     <Section title="Legal compliance" note={<Link to="/compliance">Open the compliance register →</Link>}>
       {showKpis && <div className="kpi-row">
-        <Kpi label="Compliance" value={p.pct == null ? '—' : `${p.pct}%`} status={p.pct == null ? null : p.pct >= 95 ? 'good' : p.pct >= 80 ? 'warning' : 'critical'} hint={`${p.compliant} of ${p.applicable} applicable`} />
-        <Kpi label="Expired" value={p.expired} status={p.expired ? 'critical' : null} />
-        <Kpi label={`Due in ${k.due_window} days`} value={p.due} status={p.due ? 'warning' : null} />
-        <Kpi label="Renewal applied" value={p.applied} />
-        <Kpi label="Not obtained" value={p.missing} status={p.missing ? 'critical' : null} />
-        <Kpi label="Valid" value={p.valid} />
+        <Kpi label="Compliance" value={p.pct == null ? '—' : `${p.pct}%`} status={p.pct == null ? null : p.pct >= 95 ? 'good' : p.pct >= 80 ? 'warning' : 'critical'} hint={`${p.compliant} of ${p.applicable} applicable`} to="/compliance" />
+        <Kpi label="Expired" value={p.expired} status={p.expired ? 'critical' : null} to="/compliance?state=expired" />
+        <Kpi label={`Due in ${k.due_window} days`} value={p.due} status={p.due ? 'warning' : null} to="/compliance?state=due" />
+        <Kpi label="Renewal applied" value={p.applied} to="/compliance?state=applied" />
+        <Kpi label="Not obtained" value={p.missing} status={p.missing ? 'critical' : null} to="/compliance?state=missing" />
+        <Kpi label="Valid" value={p.valid} to="/compliance?state=valid" />
       </div>}
       {k.categories.length > 0 && <ComplianceCharts k={k} />}
       {!k.categories.length ? (
@@ -176,23 +211,32 @@ function ComplianceCharts({ k }) {
   const months = (k.expiring || []).map((x) => monthShort(x.month))
   const many = projects.length > 1
   return (
-    <div className="chart-grid">
-      <ChartCard integer title="Licences by status" subtitle="All applicable records" type="bar" horizontal stacked height={150}
+    <div className="chart-grid dash-charts">
+      <ChartCard values integer title="Licences by status" subtitle="All applicable records" type="bar" horizontal stacked height={190}
         labels={['All projects']} valueFormat={numFmt}
         datasets={STATE_BARS.map(([s, l, c]) => ({ label: l, data: [k.kpis[s] || 0], color: c }))} />
-      <ChartCard integer title="Licences expiring – next 12 months" subtitle="Licences in hand, by month of expiry" type="bar"
+      <ChartCard values integer title="Licences expiring – next 12 months" subtitle="Licences in hand, by month of expiry" type="bar"
         labels={months} valueFormat={numFmt} emptyText="Nothing expires in the next 12 months"
         datasets={[{ label: 'Expiring', data: (k.expiring || []).map((x) => x.count) }]} />
       {many && (
-        <ChartCard title="Compliance by project" subtitle="Compliant ÷ applicable records – lowest first" type="bar" horizontal
+        <ChartCard values title="Compliance by project" subtitle="Compliant ÷ applicable records – lowest first" type="bar" horizontal
           labels={byPct.map((p) => p.code)} valueFormat={pctFmt} yMax={100} height={Math.max(220, byPct.length * 28)}
           datasets={[{ label: 'Compliance %', data: byPct.map((p) => p.pct) }]} />
       )}
-      <ChartCard title="Compliance by category" subtitle="Compliant ÷ applicable records – lowest first" type="bar" horizontal
+      <ChartCard values title="Compliance by category" subtitle="Compliant ÷ applicable records – lowest first" type="bar" horizontal
         labels={cats.map((c) => c.name)} valueFormat={pctFmt} yMax={100} height={Math.max(220, cats.length * 28)}
         datasets={[{ label: 'Compliance %', data: cats.map((c) => c.pct) }]} />
+      <ChartCard values integer title="Status by category" subtitle="Applicable records of each category, by status" type="bar" horizontal stacked
+        labels={(k.by_category_state || []).map((c) => c.category)} valueFormat={numFmt} height={Math.max(240, (k.by_category_state || []).length * 30)}
+        datasets={STATE_BARS.map(([s, l, c]) => ({ label: l, data: (k.by_category_state || []).map((x) => x[s] || 0), color: c }))} />
+      <ChartCard values integer title="Expiry outlook" subtitle="Licences in hand, by time left until expiry" type="bar"
+        labels={(k.outlook || []).map((x) => x.label)} valueFormat={numFmt}
+        datasets={[{ label: 'Licences', data: (k.outlook || []).map((x) => x.count) }]} />
+      <ChartCard values title="Compliance by company" subtitle="Compliant ÷ applicable records – lowest first" type="bar" horizontal
+        labels={(k.by_company || []).map((c) => c.company)} valueFormat={pctFmt} yMax={100} height={Math.max(200, (k.by_company || []).length * 30)}
+        datasets={[{ label: 'Compliance %', data: (k.by_company || []).map((c) => c.pct) }]} />
       {many && (
-        <ChartCard integer className="span-all" title="Status by project" subtitle="Applicable records of each project, by status" type="bar" horizontal stacked
+        <ChartCard values integer className="span-all" title="Status by project" subtitle="Applicable records of each project, by status" type="bar" horizontal stacked
           labels={projects.map((p) => p.code)} valueFormat={numFmt} height={Math.max(240, projects.length * 30)}
           datasets={STATE_BARS.map(([s, l, c]) => ({ label: l, data: projects.map((p) => p.counts[s] || 0), color: c }))} />
       )}
@@ -225,6 +269,7 @@ export default function Dashboard() {
   const [from, to] = preset === 'custom' ? custom : PRESETS.find((p) => p.key === preset).range(todayISO())
 
   const { data, error, loading, reload } = useFetch('/reports/dashboard', { mall_id: mall, from, to })
+  const links = useMemo(() => reportLinks(mall, from, to, malls), [mall, from, to, malls])
 
   const labels = useMemo(() => (data ? data.dates.map(fmtDay) : []), [data])
   const charts = useMemo(() => buildCharts(data), [data])
@@ -290,17 +335,17 @@ export default function Dashboard() {
           {showKpis && <div className="kpi-row">
             {data.footfall && (
               <>
-                <Kpi label="Mall footfall" value={fmtNum(data.footfall.kpis.total_footfall)} />
-                <Kpi label="Parking collection" value={fmtINR(data.footfall.kpis.total_collection)} />
-                <Kpi label="Vehicles parked" value={fmtNum(data.footfall.kpis.total_vehicles)} />
+                <Kpi label="Mall footfall" value={fmtNum(data.footfall.kpis.total_footfall)} to={links.ff()} />
+                <Kpi label="Parking collection" value={fmtINR(data.footfall.kpis.total_collection)} to={links.ff()} />
+                <Kpi label="Vehicles parked" value={fmtNum(data.footfall.kpis.total_vehicles)} to={links.ff()} />
               </>
             )}
             {data.manpower && (
-              <Kpi label="Manpower attendance" value={fmtPct(data.manpower.kpis.attendance_pct)}
+              <Kpi label="Manpower attendance" value={fmtPct(data.manpower.kpis.attendance_pct)} to={links.mp()}
                 status={data.manpower.kpis.attendance_pct != null && data.manpower.kpis.attendance_pct < 90 ? 'critical' : null} />
             )}
             {data.equipment && (
-              <Kpi label="Equipment availability" value={fmtPct(data.equipment.kpis.availability_pct)}
+              <Kpi label="Equipment availability" value={fmtPct(data.equipment.kpis.availability_pct)} to={links.eq()}
                 status={availStatus(data.equipment.kpis.availability_pct)}
                 hint={data.equipment.kpis.overdue ? `${data.equipment.kpis.overdue} repair target date(s) overdue – see Equipment status` : 'Serviceable ÷ total units'} />
             )}
@@ -311,14 +356,20 @@ export default function Dashboard() {
 
           {mod === 'footfall' && data.footfall && (
             <Section title="Footfall & parking">
-              {showKpis && <FootfallKpis f={data.footfall} dates={data.dates} />}
-              <div className="chart-grid">
-                <ChartCard title="Daily footfall" subtitle="Mall vs INOX" type="line" labels={labels}
+              {showKpis && <FootfallKpis f={data.footfall} dates={data.dates} link={links} />}
+              <div className="chart-grid dash-charts">
+                <ChartCard values title="Daily footfall" subtitle="Mall vs INOX" type="line" labels={labels}
                   datasets={charts.footfall} valueFormat={numFmt} />
-                <ChartCard title="Parking collection" subtitle="2-wheeler and 4-wheeler, stacked" type="bar" stacked
+                <ChartCard values title="Parking collection" subtitle="2-wheeler and 4-wheeler, stacked" type="bar" stacked
                   labels={labels} datasets={charts.collection} valueFormat={inrFmt} />
-                <ChartCard title="Vehicles parked" subtitle="Daily count by type" type="line" labels={labels}
+                <ChartCard values title="Vehicles parked" subtitle="Daily count by type" type="line" labels={labels}
                   datasets={charts.vehicles} valueFormat={numFmt} />
+                <ChartCard values title="Footfall by day of the week" subtitle="Average mall footfall per day" type="bar"
+                  labels={['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']} datasets={charts.weekday} valueFormat={(v) => fmtCompact(v)} />
+                <ChartCard values title="Collection per paid vehicle" subtitle="₹ collected ÷ vehicles that paid, per day" type="line"
+                  labels={labels} datasets={charts.perVehicle} valueFormat={inrFmt} endLabel={false} />
+                <ChartCard values integer title="Free vehicles" subtitle="Vehicles parked without paying, per day" type="bar" stacked
+                  labels={labels} datasets={charts.free} valueFormat={numFmt} emptyText="No free vehicles in this period" />
                 <RatioCard ratios={data.footfall.ratios} />
               </div>
             </Section>
@@ -326,29 +377,47 @@ export default function Dashboard() {
 
           {mod === 'manpower' && data.manpower && (
             <Section title="Outsourced manpower">
-              {showKpis && <ManpowerKpis m={data.manpower} dates={data.dates} multiMall={multiMall} />}
-              <div className="chart-grid">
-                <ChartCard title="Planned vs present" subtitle="Total headcount per day" type="line" labels={labels}
+              {showKpis && <ManpowerKpis m={data.manpower} dates={data.dates} multiMall={multiMall} link={links} />}
+              <div className="chart-grid dash-charts">
+                <ChartCard values title="Planned vs present" subtitle="Total headcount per day" type="line" labels={labels}
                   datasets={charts.mpTrend} valueFormat={numFmt} />
-                <ChartCard title="Attendance by service" subtitle="Present ÷ planned over the period" type="bar" horizontal
+                <ChartCard values title="Attendance by service" subtitle="Present ÷ planned over the period" type="bar" horizontal
                   labels={charts.mpCatLabels} datasets={charts.mpCat} valueFormat={pctFmt} yMax={100} />
-                <ChartCard title="Biggest shortfalls" subtitle="Man-days short by post" type="bar" horizontal
+                <ChartCard values title="Biggest shortfalls" subtitle="Man-days short by post" type="bar" horizontal
                   labels={charts.shortLabels} datasets={charts.short} valueFormat={numFmt}
                   emptyText="No shortfall in this period" />
-                <ChartCard title="Deployment by shift" subtitle="Man-days present" type="bar"
+                <ChartCard values title="Deployment by shift" subtitle="Man-days present" type="bar"
                   labels={['General', 'Shift A', 'Shift B', 'Shift C']} datasets={charts.shifts} valueFormat={numFmt} />
+                <ChartCard values title="Daily attendance" subtitle="Present ÷ planned each day" type="line" labels={labels}
+                  datasets={charts.mpDaily} valueFormat={pctFmt} yMax={100} />
+                <ChartCard values integer title="Absent and short each day" subtitle="Absent people and man-days short of the plan" type="bar"
+                  labels={labels} datasets={charts.mpAbsent} valueFormat={numFmt} emptyText="Nobody absent or short in this period" />
+                <ChartCard values integer title="Planned vs present by service" subtitle="Man-days over the period" type="bar" horizontal
+                  labels={charts.mpCatLabels} datasets={charts.mpCatPP} valueFormat={(v) => fmtCompact(v)} height={Math.max(240, charts.mpCatLabels.length * 44)} />
               </div>
             </Section>
           )}
 
           {mod === 'equipment' && data.equipment && (
             <Section title="Equipment status" note="Based on the latest report on or before the end date">
-              {showKpis && <EquipmentKpis e={data.equipment} dates={data.dates} mallCount={data.malls.length} />}
-              <div className="chart-grid">
-                <ChartCard title="Status by service" subtitle="Serviceable vs unserviceable units" type="bar" horizontal stacked
+              {showKpis && <EquipmentKpis e={data.equipment} dates={data.dates} mallCount={data.malls.length} link={links} />}
+              <div className="chart-grid dash-charts">
+                <ChartCard values title="Status by service" subtitle="Serviceable vs unserviceable units" type="bar" horizontal stacked
                   labels={charts.eqCatLabels} datasets={charts.eqCat} valueFormat={numFmt} height={300} />
-                <ChartCard title="Unserviceable units over time" type="line" labels={labels}
+                <ChartCard values title="Unserviceable units over time" type="line" labels={labels}
                   datasets={charts.usTrend} valueFormat={numFmt} emptyText="No unserviceable equipment in this period" />
+                <ChartCard values title="Availability by service" subtitle="Serviceable ÷ total units – lowest first" type="bar" horizontal
+                  labels={charts.eqAvailLabels} datasets={charts.eqAvail} valueFormat={pctFmt} yMax={100} height={Math.max(240, charts.eqAvailLabels.length * 30)} />
+                <ChartCard values integer title="Unserviceable units by service" subtitle="As on the latest report" type="bar" horizontal
+                  labels={charts.eqUsCatLabels} datasets={charts.eqUsCat} valueFormat={numFmt} height={Math.max(240, charts.eqUsCatLabels.length * 30)}
+                  emptyText="All equipment serviceable" />
+                <ChartCard values integer title="How long equipment has been down" subtitle="Equipment types not serviceable, by days down" type="bar"
+                  labels={charts.downLabels} datasets={charts.down} valueFormat={numFmt} emptyText="All equipment serviceable" />
+                <ChartCard values integer title="Repair targets by service" subtitle="Equipment types down: target date ahead, overdue or missing" type="bar" horizontal stacked
+                  labels={charts.targetLabels} datasets={charts.target} valueFormat={numFmt} height={Math.max(220, charts.targetLabels.length * 32)}
+                  emptyText="All equipment serviceable" />
+                {multiMall && <ChartCard values title="Availability by project" subtitle="Serviceable ÷ total units" type="bar" horizontal
+                  labels={charts.mallEqLabels} datasets={charts.mallAvailability} valueFormat={pctFmt} yMax={100} height={Math.max(240, charts.mallEqLabels.length * 26)} />}
               </div>
               <UsTable items={data.equipment.us_items} multiMall={multiMall} />
             </Section>
@@ -356,15 +425,25 @@ export default function Dashboard() {
 
           {mod === 'compare' && multiMall && (
             <Section title="Project comparison">
-              <div className="chart-grid">
-                {data.footfall && <ChartCard title="Footfall by project" type="bar" horizontal labels={charts.mallLabels}
+              <div className="chart-grid dash-charts">
+                {data.footfall && <ChartCard values title="Footfall by project" type="bar" horizontal labels={charts.mallLabels}
                   datasets={charts.mallFootfall} valueFormat={(v) => fmtCompact(v)} />}
-                {data.footfall && <ChartCard title="Parking collection by project" type="bar" horizontal labels={charts.mallLabels}
+                {data.footfall && <ChartCard values title="Parking collection by project" type="bar" horizontal labels={charts.mallLabels}
                   datasets={charts.mallCollection} valueFormat={compactInr} />}
-                {data.manpower && <ChartCard title="Manpower attendance by project" type="bar" horizontal labels={charts.mallMpLabels}
+                {data.manpower && <ChartCard values title="Manpower attendance by project" type="bar" horizontal labels={charts.mallMpLabels}
                   datasets={charts.mallAttendance} valueFormat={pctFmt} yMax={100} />}
-                {data.equipment && <ChartCard title="Equipment availability by project" type="bar" horizontal labels={charts.mallEqLabels}
+                {data.equipment && <ChartCard values title="Equipment availability by project" type="bar" horizontal labels={charts.mallEqLabels}
                   datasets={charts.mallAvailability} valueFormat={pctFmt} yMax={100} />}
+                {data.footfall && <ChartCard values title="Vehicles parked by project" type="bar" horizontal labels={charts.mallVehLabels}
+                  datasets={charts.mallVehicles} valueFormat={(v) => fmtCompact(v)} />}
+                {data.manpower && <ChartCard values title="Planned vs present man-days by project" type="bar" horizontal labels={charts.mallPPLabels}
+                  datasets={charts.mallPP} valueFormat={(v) => fmtCompact(v)} height={Math.max(260, charts.mallPPLabels.length * 34)} />}
+                {data.manpower && <ChartCard values integer title="Man-days short by project" type="bar" horizontal labels={charts.mallShortLabels}
+                  datasets={charts.mallShort} valueFormat={numFmt} emptyText="No shortfall in this period" />}
+                {data.manpower && <ChartCard values integer title="Absent man-days by project" type="bar" horizontal labels={charts.mallAbsentLabels}
+                  datasets={charts.mallAbsent} valueFormat={numFmt} emptyText="Nobody absent in this period" />}
+                {data.equipment && <ChartCard values integer title="Unserviceable units by project" type="bar" horizontal labels={charts.mallUsLabels}
+                  datasets={charts.mallUs} valueFormat={numFmt} emptyText="All equipment serviceable" />}
               </div>
             </Section>
           )}
@@ -401,6 +480,25 @@ function buildCharts(data) {
     c.mallLabels = bm.map((m) => m.mall)
     c.mallFootfall = [{ label: 'Footfall', data: bm.map((m) => m.footfall) }]
     c.mallCollection = [{ label: 'Collection', data: bm.map((m) => m.collection) }]
+    const bv = [...f.by_mall].sort((a, b) => b.vehicles - a.vehicles)
+    c.mallVehLabels = bv.map((m) => m.mall)
+    c.mallVehicles = [{ label: 'Vehicles', data: bv.map((m) => m.vehicles) }]
+    // average mall footfall per weekday (Monday first)
+    const wd = Array.from({ length: 7 }, () => [0, 0])
+    data.dates.forEach((d, i) => {
+      const v = f.series.mall_ff[i]
+      if (v == null) return
+      const k = (new Date(`${d}T00:00:00`).getDay() + 6) % 7
+      wd[k][0] += v
+      wd[k][1] += 1
+    })
+    c.weekday = [{ label: 'Average footfall', data: wd.map(([t, n]) => (n ? Math.round(t / n) : null)) }]
+    const s = f.series
+    c.perVehicle = [{ label: '₹ per paid vehicle', data: s.total_collection.map((v, i) => {
+      const paid = (s.tw_nos[i] ?? 0) - (s.tw_free[i] ?? 0) + (s.fw_nos[i] ?? 0) - (s.fw_free[i] ?? 0)
+      return v == null || paid <= 0 ? null : Math.round((v / paid) * 10) / 10
+    }) }]
+    c.free = [{ label: '2 Wheeler', data: s.tw_free }, { label: '4 Wheeler', data: s.fw_free }]
   }
   const m = data.manpower
   if (m) {
@@ -413,6 +511,19 @@ function buildCharts(data) {
     const bm = m.by_mall.filter((x) => x.planned).sort((a, b) => b.attendance_pct - a.attendance_pct)
     c.mallMpLabels = bm.map((x) => x.mall)
     c.mallAttendance = [{ label: 'Attendance %', data: bm.map((x) => x.attendance_pct) }]
+    c.mpDaily = [{ label: 'Attendance %', data: m.series.present.map((p, i) => (p == null || !m.series.planned[i] ? null : pctOf(p, m.series.planned[i]))) }]
+    c.mpAbsent = [{ label: 'Absent', data: m.series.absent, color: COLORS.warning }, { label: 'Short of plan', data: m.series.shortfall, color: COLORS.critical }]
+    c.mpCatPP = [{ label: 'Planned', data: m.by_category.map((x) => x.planned) }, { label: 'Present', data: m.by_category.map((x) => x.present) }]
+    const mp = m.by_mall.filter((x) => x.planned).sort((a, b) => b.planned - a.planned)
+    c.mallPPLabels = mp.map((x) => x.mall)
+    c.mallPP = [{ label: 'Planned', data: mp.map((x) => x.planned) }, { label: 'Present', data: mp.map((x) => x.present) }]
+    const ms = m.by_mall.filter((x) => x.planned).map((x) => ({ mall: x.mall, short: Math.max(x.planned - x.present, 0), absent: x.absent }))
+    const msS = [...ms].sort((a, b) => b.short - a.short)
+    c.mallShortLabels = msS.map((x) => x.mall)
+    c.mallShort = [{ label: 'Man-days short', data: msS.map((x) => x.short), color: COLORS.critical }]
+    const msA = [...ms].sort((a, b) => b.absent - a.absent)
+    c.mallAbsentLabels = msA.map((x) => x.mall)
+    c.mallAbsent = [{ label: 'Absent man-days', data: msA.map((x) => x.absent), color: COLORS.warning }]
   }
   const e = data.equipment
   if (e) {
@@ -425,6 +536,36 @@ function buildCharts(data) {
     const bm = [...e.by_mall].sort((a, b) => (b.availability_pct ?? 0) - (a.availability_pct ?? 0))
     c.mallEqLabels = bm.map((x) => x.mall)
     c.mallAvailability = [{ label: 'Availability %', data: bm.map((x) => x.availability_pct) }]
+    const bu = [...e.by_mall].sort((a, b) => b.unserviceable - a.unserviceable)
+    c.mallUsLabels = bu.map((x) => x.mall)
+    c.mallUs = [{ label: 'Unserviceable units', data: bu.map((x) => x.unserviceable), color: COLORS.critical }]
+    const ca = e.by_category.filter((x) => x.total).sort((a, b) => (a.availability_pct ?? 0) - (b.availability_pct ?? 0))
+    c.eqAvailLabels = ca.map((x) => x.category)
+    c.eqAvail = [{ label: 'Availability %', data: ca.map((x) => x.availability_pct) }]
+    const cu = e.by_category.filter((x) => x.total).sort((a, b) => b.unserviceable - a.unserviceable)
+    c.eqUsCatLabels = cu.map((x) => x.category)
+    c.eqUsCat = [{ label: 'Unserviceable units', data: cu.map((x) => x.unserviceable), color: COLORS.critical }]
+    // equipment types down: how long, and whether the repair target date is still ahead
+    const DOWN = [['0–2 days', 2], ['3–7 days', 7], ['8–15 days', 15], ['16–30 days', 30], ['Over 30 days', Infinity]]
+    const downN = DOWN.map(() => 0)
+    let unknown = 0
+    e.us_items.forEach((i) => {
+      if (i.days_down == null) { unknown += 1; return }
+      downN[DOWN.findIndex(([, lim]) => i.days_down <= lim)] += 1
+    })
+    c.downLabels = [...DOWN.map(([l]) => l), ...(unknown ? ['Not known'] : [])]
+    c.down = [{ label: 'Equipment types down', data: [...downN, ...(unknown ? [unknown] : [])] }]
+    const tg = {}
+    e.us_items.forEach((i) => {
+      const t = tg[i.category] || (tg[i.category] = { overdue: 0, ahead: 0, none: 0 })
+      t[!i.target_date ? 'none' : i.overdue ? 'overdue' : 'ahead'] += 1
+    })
+    c.targetLabels = Object.keys(tg)
+    c.target = [
+      { label: 'Target ahead', data: c.targetLabels.map((k) => tg[k].ahead), color: COLORS.good },
+      { label: 'Target overdue', data: c.targetLabels.map((k) => tg[k].overdue), color: COLORS.critical },
+      { label: 'No target date', data: c.targetLabels.map((k) => tg[k].none), color: COLORS.muted },
+    ]
   }
   return c
 }
@@ -447,7 +588,8 @@ const availStatus = (p) => (p == null ? null : p >= 95 ? 'good' : p >= 85 ? 'war
 const submitStatus = (p) => (p == null ? null : p >= 95 ? 'good' : p >= 75 ? 'warning' : 'critical')
 
 /** Everything the footfall & parking data can tell at a glance. */
-function FootfallKpis({ f, dates }) {
+function FootfallKpis({ f, dates, link }) {
+  const K = (p) => <Kpi to={link.ff()} {...p} />
   const { kpis: k, totals: t, series: s } = f
   const high = peak(s.mall_ff, dates)
   const low = peak(s.mall_ff, dates, true)
@@ -456,27 +598,28 @@ function FootfallKpis({ f, dates }) {
   const sub = submitted(k)
   return (
     <div className="kpi-row kpi-row-dense">
-      <Kpi label="Avg footfall / day" value={fmtNum(k.avg_daily_footfall)} />
-      <Kpi label={high ? `Busiest day · ${fmtDay(high.d)}` : 'Busiest day'} value={high && fmtNum(high.v)} />
-      <Kpi label={low ? `Quietest day · ${fmtDay(low.d)}` : 'Quietest day'} value={low && fmtNum(low.v)} />
-      <Kpi label="INOX footfall" value={fmtNum(k.total_inox)} />
-      <Kpi label="INOX share" value={fmtPct(pctOf(k.total_inox, k.total_footfall))} hint="INOX ÷ mall footfall" />
-      <Kpi label="Avg collection / day" value={fmtINR(k.avg_daily_collection)} />
-      <Kpi label={bestCash ? `Best collection · ${fmtDay(bestCash.d)}` : 'Best collection day'} value={bestCash && fmtINR(bestCash.v)} />
-      <Kpi label="2W collection" value={fmtINR(t.tw_collection)} />
-      <Kpi label="4W collection" value={fmtINR(t.fw_collection)} />
-      <Kpi label="2-wheelers parked" value={fmtNum(t.tw_nos)} />
-      <Kpi label="4-wheelers parked" value={fmtNum(t.fw_nos)} />
-      <Kpi label="Free vehicles" value={fmtNum(k.total_free)} />
-      <Kpi label="Free share" value={fmtPct(pctOf(k.total_free, k.total_vehicles))} hint="Free ÷ all vehicles" />
-      <Kpi label="₹ per paid vehicle" value={paid > 0 ? fmtINR(k.total_collection / paid) : null} />
-      <Kpi label="₹ per 1,000 visitors" value={k.total_footfall ? fmtINR((k.total_collection * 1000) / k.total_footfall) : null} />
-      <Kpi label="Reports submitted" value={fmtPct(sub)} status={submitStatus(sub)} hint={`${k.reports} of ${k.expected_reports}`} />
+      <K label="Avg footfall / day" value={fmtNum(k.avg_daily_footfall)} />
+      <K label={high ? `Busiest day · ${fmtDay(high.d)}` : 'Busiest day'} value={high && fmtNum(high.v)} to={high ? link.ff(link.day(high.d)) : link.ff()} />
+      <K label={low ? `Quietest day · ${fmtDay(low.d)}` : 'Quietest day'} value={low && fmtNum(low.v)} to={low ? link.ff(link.day(low.d)) : link.ff()} />
+      <K label="INOX footfall" value={fmtNum(k.total_inox)} />
+      <K label="INOX share" value={fmtPct(pctOf(k.total_inox, k.total_footfall))} hint="INOX ÷ mall footfall" />
+      <K label="Avg collection / day" value={fmtINR(k.avg_daily_collection)} />
+      <K label={bestCash ? `Best collection · ${fmtDay(bestCash.d)}` : 'Best collection day'} value={bestCash && fmtINR(bestCash.v)} to={bestCash ? link.ff(link.day(bestCash.d)) : link.ff()} />
+      <K label="2W collection" value={fmtINR(t.tw_collection)} />
+      <K label="4W collection" value={fmtINR(t.fw_collection)} />
+      <K label="2-wheelers parked" value={fmtNum(t.tw_nos)} />
+      <K label="4-wheelers parked" value={fmtNum(t.fw_nos)} />
+      <K label="Free vehicles" value={fmtNum(k.total_free)} />
+      <K label="Free share" value={fmtPct(pctOf(k.total_free, k.total_vehicles))} hint="Free ÷ all vehicles" />
+      <K label="₹ per paid vehicle" value={paid > 0 ? fmtINR(k.total_collection / paid) : null} />
+      <K label="₹ per 1,000 visitors" value={k.total_footfall ? fmtINR((k.total_collection * 1000) / k.total_footfall) : null} />
+      <K label="Reports submitted" value={fmtPct(sub)} status={submitStatus(sub)} hint={`${k.reports} of ${k.expected_reports}`} />
     </div>
   )
 }
 
-function ManpowerKpis({ m, dates, multiMall }) {
+function ManpowerKpis({ m, dates, multiMall, link }) {
+  const K = (p) => <Kpi to={link.mp()} {...p} />
   const k = m.kpis
   const days = m.series.planned.filter((v) => v != null).length
   const cats = m.by_category.filter((c) => c.planned)
@@ -487,22 +630,24 @@ function ManpowerKpis({ m, dates, multiMall }) {
   const sub = submitted(k)
   return (
     <div className="kpi-row kpi-row-dense">
-      <Kpi label="Planned man-days" value={fmtNum(k.planned_man_days)} />
-      <Kpi label="Present man-days" value={fmtNum(k.present_man_days)} />
-      <Kpi label="Absent" value={fmtNum(k.absent)} />
-      <Kpi label="Man-days short" value={fmtNum(k.shortfall_man_days)} status={k.shortfall_man_days ? 'critical' : 'good'} />
-      <Kpi label="Avg present / day" value={fmtNum(k.avg_present_per_day)} />
-      <Kpi label="Avg planned / day" value={days ? fmtNum(Math.round(k.planned_man_days / days)) : null} />
-      {lowDay && <Kpi label={`Lowest attendance · ${fmtDay(lowDay.d)}`} value={fmtPct(lowDay.v)} />}
-      {worst && <Kpi label={`Lowest service · ${worst.category}`} value={fmtPct(worst.attendance_pct)} />}
-      {worstMall && <Kpi label={`Lowest project · ${worstMall.mall}`} value={fmtPct(worstMall.attendance_pct)} />}
-      <Kpi label="Shift C (night) man-days" value={fmtNum(m.by_shift.c)} />
-      <Kpi label="Reports submitted" value={fmtPct(sub)} status={submitStatus(sub)} hint={`${k.reports} of ${k.expected_reports}`} />
+      <K label="Planned man-days" value={fmtNum(k.planned_man_days)} />
+      <K label="Present man-days" value={fmtNum(k.present_man_days)} />
+      <K label="Absent" value={fmtNum(k.absent)} />
+      <K label="Man-days short" value={fmtNum(k.shortfall_man_days)} status={k.shortfall_man_days ? 'critical' : 'good'} />
+      <K label="Avg present / day" value={fmtNum(k.avg_present_per_day)} />
+      <K label="Avg planned / day" value={days ? fmtNum(Math.round(k.planned_man_days / days)) : null} />
+      {lowDay && <K label={`Lowest attendance · ${fmtDay(lowDay.d)}`} value={fmtPct(lowDay.v)} to={link.mp(link.day(lowDay.d))} />}
+      {worst && <K label={`Lowest service · ${worst.category}`} value={fmtPct(worst.attendance_pct)} />}
+      {worstMall && <K label={`Lowest project · ${worstMall.mall}`} value={fmtPct(worstMall.attendance_pct)} to={link.mp(link.project(worstMall.mall))} />}
+      <K label="Shift C (night) man-days" value={fmtNum(m.by_shift.c)} />
+      <K label="Reports submitted" value={fmtPct(sub)} status={submitStatus(sub)} hint={`${k.reports} of ${k.expected_reports}`} />
     </div>
   )
 }
 
-function EquipmentKpis({ e, dates, mallCount }) {
+function EquipmentKpis({ e, dates, mallCount, link }) {
+  const K = (p) => <Kpi to={link.eqNow()} {...p} />
+  const down = link.eqNow({ only: 'down' })
   const k = e.kpis
   const items = e.us_items
   const longest = items.reduce((a, i) => Math.max(a, i.days_down || 0), 0)
@@ -511,16 +656,16 @@ function EquipmentKpis({ e, dates, mallCount }) {
   const peakUs = peak(e.us_trend, dates)
   return (
     <div className="kpi-row kpi-row-dense">
-      <Kpi label="Total units" value={fmtNum(k.total)} />
-      <Kpi label="Serviceable" value={fmtNum(k.serviceable)} status="good" />
-      <Kpi label="Unserviceable" value={fmtNum(k.unserviceable)} status={k.unserviceable ? 'critical' : 'good'} />
-      <Kpi label="Equipment types down" value={items.length} status={items.length ? 'warning' : null} />
-      <Kpi label="Overdue targets" value={k.overdue} status={k.overdue ? 'critical' : 'good'} />
-      <Kpi label="No target date" value={items.filter((i) => !i.target_date).length} />
-      <Kpi label="Longest down" value={items.length ? `${longest} days` : '—'} />
-      {worst && <Kpi label={`Lowest service · ${worst.category}`} value={fmtPct(worst.availability_pct)} />}
-      {peakUs && peakUs.v > 0 && <Kpi label={`Most U/S · ${fmtDay(peakUs.d)}`} value={fmtNum(peakUs.v)} />}
-      <Kpi label="Projects reporting" value={`${k.malls_reporting} / ${mallCount}`} status={k.malls_reporting < mallCount ? 'warning' : null} />
+      <K label="Total units" value={fmtNum(k.total)} />
+      <K label="Serviceable" value={fmtNum(k.serviceable)} status="good" />
+      <K label="Unserviceable" value={fmtNum(k.unserviceable)} status={k.unserviceable ? 'critical' : 'good'} to={down} />
+      <K label="Equipment types down" value={items.length} status={items.length ? 'warning' : null} to={down} />
+      <K label="Overdue targets" value={k.overdue} status={k.overdue ? 'critical' : 'good'} to={link.eqNow({ only: 'overdue' })} />
+      <K label="No target date" value={items.filter((i) => !i.target_date).length} to={link.eqNow({ only: 'notarget' })} />
+      <K label="Longest down" value={items.length ? `${longest} days` : '—'} to={down} />
+      {worst && <K label={`Lowest service · ${worst.category}`} value={fmtPct(worst.availability_pct)} to={down} />}
+      {peakUs && peakUs.v > 0 && <K label={`Most U/S · ${fmtDay(peakUs.d)}`} value={fmtNum(peakUs.v)} to={link.eqNow({ date: peakUs.d, only: 'down' })} />}
+      <K label="Projects reporting" value={`${k.malls_reporting} / ${mallCount}`} to={link.eq()} status={k.malls_reporting < mallCount ? 'warning' : null} />
     </div>
   )
 }

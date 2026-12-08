@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom'
 import { useMemo, useState } from 'react'
 import { Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import MallFilter, { useMallSelection } from '../../components/MallFilter'
@@ -11,7 +12,7 @@ import { StatusBadge } from './TaskModal'
 
 const blank = (fy, mallId) => ({ mall_id: mallId || '', asset_id: '', frequency: 'monthly', title: '', checklist: '', start_date: fy, end_date: '', assigned_user_id: '', vendor: '', is_active: true })
 // status of a schedule's oldest outstanding job (or none: nothing outstanding / inactive)
-const STATUS_OPTIONS = [['overdue', 'Overdue'], ['due', 'Due'], ['upcoming', 'Scheduled'], ['clear', 'Done – nothing outstanding'], ['inactive', 'Inactive']]
+const STATUS_OPTIONS = [['overdue', 'Overdue'], ['due', 'Due'], ['open', 'Due or overdue'], ['upcoming', 'Scheduled'], ['clear', 'Done – nothing outstanding'], ['inactive', 'Inactive']]
 const statusOf = (s) => (!s.is_active ? 'inactive' : s.next ? s.next.status : 'clear')
 const NO_FILTERS = { q: '', system: '', person: '', status: '' }
 
@@ -30,7 +31,8 @@ export default function Schedules({ mallId, bump }) {
   const { data: users } = useFetch(manage && editMall ? '/maintenance/assignees' : null, { mall_id: editMall })
   const [err, setErr] = useState('')
   const [freq, setFreq] = useState('all')
-  const [f, setF] = useState(NO_FILTERS)
+  const [sp] = useSearchParams()  // ?status= / ?person= from the dashboard's KPI cards
+  const [f, setF] = useState(() => ({ ...NO_FILTERS, status: sp.get('status') || '', person: sp.get('person') || '' }))
   const setFilter = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }))
 
   const t = todayISO()
@@ -48,7 +50,7 @@ export default function Schedules({ mallId, bump }) {
   const rows = useMemo(() => (data || []).filter((s) => (freq === 'all' || s.frequency === freq)
     && (!f.system || s.asset.category === f.system)
     && (!f.person || (f.person === 'none' ? !s.assigned_user : String(s.assigned_user?.id) === f.person))
-    && (!f.status || statusOf(s) === f.status)
+    && (!f.status || (f.status === 'open' ? ['due', 'overdue'].includes(statusOf(s)) : statusOf(s) === f.status))
     && (!words.length || (() => {
       const hay = [s.asset.name, s.asset.category, s.display_title, s.vendor, s.assigned_user?.name, s.mall?.code, s.mall?.name]
         .join(' ').toLowerCase().replace(/#/g, ' ')

@@ -91,7 +91,7 @@ SHEETS = [
         Col("Name", "name", True, width=34),
         Col("City", "city", width=16, maxlen=64),
         Col("Segment", "segment", kind="choice", width=16, choices=lambda: tuple(segment_names()),
-            help="One of the segments in Masters → Segments (e.g. Malls, Business Parks). Groups projects in email / Excel reports."),
+            help="Segment name as in Masters → Segments (e.g. Malls, Business Parks). Groups projects in email / Excel reports."),
         _active(),
     ]),
     Sheet("manpower_master", "Manpower master", "Services and the posts under them (DSR – Outsourced Manpower).",
@@ -859,6 +859,9 @@ def _instructions(ws, roles, sheets=SHEETS):
     ws.cell(r, 3, ", ".join(segment_names(active_only=True)))
 
 
+FREE_TEXT = ("segment", "role")  # typed in the template (no dropdown); still checked against the masters on upload
+
+
 def build_template(with_data: bool, user=None, only=None) -> bytes:
     wb = Workbook()
     roles = [r.name for r in db_session.scalars(select(Role).order_by(Role.name))]
@@ -886,13 +889,16 @@ def build_template(with_data: bool, user=None, only=None) -> bytes:
             cell.font, cell.border = HEAD_FONT, BORDER
             cell.fill = REQ_FILL if c.required else HEAD_FILL
             cell.alignment = Alignment(vertical="center", wrap_text=True)
-            if c.help:
-                cell.comment = Comment(c.help, "Facility DSR", width=260, height=90)
+            note = c.help
+            if c.key in FREE_TEXT:  # typed, not picked: the note lists the names the upload accepts
+                names = list_values[c.key]
+                note = f"{note} Type the name; it must match one of: {', '.join(names)}." if names else note
+            if note:
+                cell.comment = Comment(note, "Facility DSR", width=280, height=90 if c.key not in FREE_TEXT else 140)
             ws.column_dimensions[get_column_letter(j)].width = c.width
             rng = f"{get_column_letter(j)}2:{get_column_letter(j)}{TEMPLATE_ROWS + 1}"
-            src = ("bool" if c.kind == "bool" else "segment" if c.key == "segment" else
-                   "frequency" if c.key == "frequency" else "role" if c.key == "role" else
-                   "validity" if c.key == "validity" else None)
+            src = ("bool" if c.kind == "bool" else "frequency" if c.key == "frequency" else
+                   "validity" if c.key == "validity" else None)  # Segment and Role are typed freely (no dropdown)
             if src:
                 dv = DataValidation(type="list", formula1=list_ref[src], allow_blank=True, showErrorMessage=True,
                                     errorTitle=c.header, error=f"Choose a value from the list for {c.header}.")

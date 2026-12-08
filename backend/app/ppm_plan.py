@@ -32,10 +32,13 @@ def fy_label(fy):
     return f"FY {fy}-{str(fy + 1)[-2:]}"
 
 
-def sheet_upload_state(fy: int, today_: date):
+def sheet_upload_state(fy: int, today_: date, user=None):
     """(allowed, message) for uploading the plan sheet: only the NEXT financial year's plan, from 1 Jan until the
-    current year ends (31 Mar) - it takes effect from that next FY. Downloading is allowed any time."""
+    current year ends (31 Mar) - it takes effect from that next FY. Downloading is allowed any time.
+    Administrators (super admin) may upload any time, for the current financial year or a later one."""
     from .ppm import fy_of
+    if user is not None and user.is_admin and fy >= fy_of(today_):
+        return True, ""
     nxt = fy_of(today_) + 1
     if fy != nxt:
         return False, (f"Uploading a plan sheet is only for the next financial year ({fy_label(nxt)}), "

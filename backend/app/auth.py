@@ -155,6 +155,11 @@ def update_profile():
 @bp.post("/change-password")
 @login_required
 def change_password():
+    """Only the one-time change at the first sign-in after a user manager set / reset the password. At any other
+    time a password can be changed only by a user with the Users right (Administration -> Users)."""
+    if not g.user.must_change_password:
+        raise ApiError("Passwords can only be changed by a user manager (Administration → Users). "
+                       "Ask someone with the Users right to reset yours.", 403)
     data = json_body()
     current = str(data.get("current_password") or "")
     new = str(data.get("new_password") or "")

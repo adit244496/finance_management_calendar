@@ -24,8 +24,14 @@ def my_malls():
 @login_required
 def status_today():
     """The live status strip under the menu: today's entry state per mall and form (done / half / pending),
-    plus overdue PPM jobs, open breakdowns and licences needing attention - each only with the right."""
+    plus overdue PPM jobs, open breakdowns and licences needing attention - each only with the right.
+    Shown on every page and refreshed after every save, so the result is reused for a minute / until the next save."""
+    from ..cache import remember
     t = today()
+    return jsonify(remember(("status-today", g.user.id, t), lambda: _status_today(t)))
+
+
+def _status_today(t):
     malls = accessible_malls(g.user)
     forms = [f for f in FORMS if g.user.can(f)]
     rows = []
@@ -52,7 +58,7 @@ def status_today():
         out["compliance_due"] = sum(1 for it in db_session.scalars(select(ComplianceItem).where(
             ComplianceItem.mall_id.in_(seen), ComplianceItem.stage != "not_applicable")).unique()
             if facts(it, t, window)["attention"])  # expired, due for renewal or not obtained
-    return jsonify(out)
+    return out
 
 
 @bp.get("/segments")

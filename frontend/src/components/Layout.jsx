@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   BellRing, Boxes, Building2, CalendarDays, CalendarRange, ChevronDown, ClipboardList, ClipboardPen, Database, Download,
-  Ellipsis, FileSignature, FileSpreadsheet, FileUp, Footprints, Gauge, Hammer, KeyRound, Layers, LayoutDashboard, LogOut,
+  Ellipsis, FileSignature, FileSpreadsheet, FileUp, Footprints, Gauge, Hammer, History, KeyRound, Layers, LayoutDashboard, LogOut,
   Mail, Network, Plus, RefreshCw, Scale, ScrollText, Settings2, ShieldCheck, Sparkles, Store, TriangleAlert, Users, UsersRound,
   WifiOff, Wrench, X,
 } from 'lucide-react'
@@ -15,6 +15,7 @@ import { fmtDate } from '../lib/format'
 import { LeaveGuard, confirmLeave } from '../lib/leaveGuard'
 import { watchTables } from '../lib/stackTables'
 import { Wordmark } from './Brand'
+import { HeaderSlot } from './ui'
 import { ScreenChoice, ThemeChoice, ThemeToggle } from './ThemeToggle'
 import HelpPanel, { HelpButton } from './HelpPanel'
 import NotificationBell from './NotificationBell'
@@ -32,6 +33,8 @@ const NAV = [
     { to: '/entry/footfall', icon: Footprints, label: 'Footfall & parking', hint: 'Footfall, vehicles & collection', show: (a) => a.can('footfall') },
     { to: '/entry/manpower', icon: UsersRound, label: 'Outsourced manpower', hint: 'G / A / B / C / Abs per post', show: (a) => a.can('manpower') },
     { to: '/entry/equipment', icon: Gauge, label: 'Equipment status', hint: 'Serviceable / unserviceable units', show: (a) => a.can('equipment') },
+    // administrators: blank Excel templates for past dates (DSRs + monthly PPM) shared with every project, uploaded back
+    { to: '/past-data', icon: History, label: 'Past data (Excel)', hint: 'Templates for past dates · DSR & PPM', show: (a) => a.isAdmin },
   ] },
   { group: 'Overview', flat: true, items: [
     // Mall comparison opens from a tab on the Dashboard (it stays in the menu only for people without the Dashboard)
@@ -203,7 +206,7 @@ function UserMenu() {
             <ThemeChoice />
           </div>
           <ScreenChoice />
-          <NavLink to="/account" className="menu-item" role="menuitem"><KeyRound size={16} /> My account & password</NavLink>
+          <NavLink to="/account" className="menu-item" role="menuitem"><KeyRound size={16} /> My account</NavLink>
           <InstallItem />
           <button className="menu-item danger" role="menuitem" onClick={() => logout()}><LogOut size={16} /> Sign out</button>
           <div className="menu-foot">v{user.app?.version || '—'} · {user.app?.env || ''}</div>
@@ -330,22 +333,24 @@ function ModuleBar({ app, tabs, pathname, status }) {
 
 /** Live strip: overdue PPM, licences needing attention, open breakdowns (the per-project "Today's entries" chips were removed). */
 function StatusStrip({ status, at, reload }) {
-  if (!status) return <div className="ticker is-loading" aria-hidden />
+  if (!status) return <div className="tk-chips is-loading" aria-hidden />
   const counts = [
     status.ppm_overdue != null && { k: 'ppm', label: 'PPM overdue', n: status.ppm_overdue, tone: 'red', to: '/maintenance/schedules?view=list', icon: TriangleAlert },
     status.compliance_due != null && { k: 'ct', label: 'Licences due / expired', n: status.compliance_due, tone: 'amber', to: '/compliance?state=attention', icon: FileSignature },
     status.open_breakdowns != null && { k: 'bd', label: 'Open breakdowns', n: status.open_breakdowns, tone: 'blue', to: '/maintenance/requests', icon: Hammer },
   ].filter(Boolean)
   return (
-    <div className="ticker" role="region" aria-label="Today's status">
-      <span className="tk-live"><i aria-hidden />LIVE</span>
+    <div className="tk-chips" role="region" aria-label="Today's status">
+      <span className="tk-live" title="Live"><i aria-hidden /><span className="tk-l">LIVE</span></span>
       {counts.map((c) => (
-        <Link key={c.k} to={c.to} className={`tk-x is-${c.n ? c.tone : 'zero'}`}>
-          <c.icon size={14} aria-hidden /> {c.label} <b>{c.n}</b>
+        <Link key={c.k} to={c.to} className={`tk-x is-${c.n ? c.tone : 'zero'}`} title={`${c.label}: ${c.n}`}>
+          <c.icon size={14} aria-hidden /> <span className="tk-l">{c.label}</span> <b>{c.n}</b>
         </Link>
       ))}
-      <button type="button" className="tk-sync" onClick={reload} title="Refresh">
-        <RefreshCw size={13} aria-hidden /> {at ? `Synced ${at.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : ''}
+      <button type="button" className="tk-sync" onClick={reload}
+        title={at ? `Synced ${at.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} – click to refresh` : 'Refresh'}
+        aria-label="Refresh today's status">
+        <RefreshCw size={13} aria-hidden />
       </button>
     </div>
   )
@@ -388,7 +393,7 @@ function NavSheet({ which, app, tabs, pathname, onClose }) {
   else if (which === 'maint') groups = [{ label: 'Maintenance', items: tabs.find((t) => t.key === 'Maintenance')?.items || [] }]
   else {
     groups = NAV.map((g) => ({ label: g.flat ? 'Overview' : g.group, items: g.items.filter((i) => i.show(app)) })).filter((g) => g.items.length)
-    groups.push({ label: 'You', items: [{ to: '/account', icon: KeyRound, label: 'My account & password' }] })
+    groups.push({ label: 'You', items: [{ to: '/account', icon: KeyRound, label: 'My account' }] })
   }
   return (
     <div className="sheet-wrap" onClick={onClose}>
@@ -519,14 +524,17 @@ export default function Layout() {
   const [sheet, setSheet] = useState(null)
   const { status, at, reload } = useTodayStatus(loc.pathname)
   const showMall = !loc.pathname.startsWith('/admin') && !loc.pathname.startsWith('/dashboard') && !loc.pathname.startsWith('/compare') && loc.pathname !== '/account'
+    && loc.pathname !== '/past-data'  // one template for every project: no project picker
+    && !loc.pathname.startsWith('/reports')  // reports have their own project filter on the page
     // the PPM schedule list has its own project filter (the year planner and monthly sheet keep the picker)
     && !(loc.pathname === '/maintenance/schedules' && (new URLSearchParams(loc.search).get('view') || defaultScheduleView()) === 'list')
   useEffect(() => setSheet(null), [loc.pathname])
   const mainRef = useRef(null)
+  const [headerSlot, setHeaderSlot] = useState(null) // the status line's title spot (PageHeader portals into it)
   useEffect(() => watchTables(mainRef.current), []) // phones: list tables become stacked cards
   // Footfall & parking is kept only for malls: opening it with another project picked switches to a mall
   const ffMall = app.malls.find(hasFootfall)
-  const wrongMall = footfallPage(loc.pathname) && app.mall && !hasFootfall(app.mall) && ffMall
+  const wrongMall = footfallPage(loc.pathname) && !loc.pathname.startsWith('/reports') && app.mall && !hasFootfall(app.mall) && ffMall
   const { setMallId } = app
   useEffect(() => { if (wrongMall) setMallId(ffMall.id) }, [wrongMall, ffMall, setMallId])
   // links from emails and the bell carry ?mall=<id>: open that project (if the user has it)
@@ -554,14 +562,18 @@ export default function Layout() {
         </div>
         <ModuleBar app={app} tabs={tabs} pathname={loc.pathname} status={status} />
       </header>
-      <StatusStrip status={status} at={at} reload={reload} />
+      {/* one line: the page title (+ the page's buttons, placed here by PageHeader) on the left, today's status on the right */}
+      <div className="ticker">
+        <div className="bar-slot" ref={setHeaderSlot} />
+        <StatusStrip status={status} at={at} reload={reload} />
+      </div>
       <OfflineBanner />
 
       <main className="content" ref={mainRef}>
         <div className="print-only print-brand"><Wordmark height={18} /><span>{PRODUCT_NAME}</span></div>
         <div className="no-print"><PlanAlerts pathname={loc.pathname} /></div>
         <HelpPanel pathname={loc.pathname} search={loc.search} />
-        {wrongMall ? null : <Outlet />}
+        <HeaderSlot.Provider value={headerSlot}>{wrongMall ? null : <Outlet />}</HeaderSlot.Provider>
       </main>
 
       <BottomBar app={app} tabs={tabs} pathname={loc.pathname} status={status} onSheet={setSheet} />

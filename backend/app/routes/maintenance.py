@@ -2,7 +2,7 @@
 extra (ad-hoc) servicing and breakdown requests."""
 import shutil
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 from flask import Blueprint, current_app, g, jsonify, request, send_file
@@ -339,8 +339,30 @@ def _summary_charts(items, malls, t):
         done90 = sum(1 for i in due90 if i["status"] == "done")
         per_mall.append({"mall": mall.code, "compliance": round(done90 * 100 / len(due90), 1) if due90 else None,
                          "overdue": sum(1 for i in mine if i["status"] == "overdue")})
+    # open overdue jobs: by equipment system and by how long they have been overdue
+    overdue = [i for i in items if i["status"] == "overdue"]
+    od_sys = {}
+    for i in overdue:
+        od_sys[i["asset"]["category"]] = od_sys.get(i["asset"]["category"], 0) + 1
+    ages = [("1–7 days", 7), ("8–30 days", 30), ("31–90 days", 90), ("91–180 days", 180), ("Over 180 days", None)]
+    age_n = {label: 0 for label, _ in ages}
+    for i in overdue:
+        late = (t - date.fromisoformat(i["due_date"])).days
+        age_n[next(label for label, lim in ages if lim is None or late <= lim)] += 1
+    # PPM due in the last 90 days: done / not done per frequency
+    freq = {}
+    for i in items:
+        if i["kind"] != "ppm" or i["status"] == "cancelled" or not (since <= i["due_date"] <= iso(t)):
+            continue
+        f = freq.setdefault(i.get("frequency") or "", {"done": 0, "not_done": 0})
+        f["done" if i["status"] == "done" else "not_done"] += 1
+    from ..models import FREQUENCIES, FREQ_LABELS
+    by_freq = [{"frequency": FREQ_LABELS.get(k, k), **freq[k]} for k in FREQUENCIES if k in freq]
     return {"months": [{"month": k, **by_month[k]} for k in months], "by_system": by_system, "weeks": weeks,
-            "by_mall": per_mall}
+            "by_mall": per_mall,
+            "overdue_by_system": sorted(({"system": k, "overdue": v} for k, v in od_sys.items()), key=lambda x: -x["overdue"])[:10],
+            "overdue_age": [{"age": label, "jobs": age_n[label]} for label, _ in ages],
+            "by_frequency": by_freq}
 
 
 @bp.get("/summary")
@@ -352,7 +374,10 @@ def summary():
     arg = request.args.get("mall_id")
     malls = accessible_malls(g.user) if arg in (None, "", "all") else [get_mall(arg)]
     t = today()
-    return jsonify(_summary_from(summary_items([m.id for m in malls], g.user, t) if malls else [], malls, t))
+    from ..cache import remember  # reused for a minute / until the next save (see app/cache.py)
+    data = remember(("ppm-summary", g.user.id, tuple(m.id for m in malls), t),
+                    lambda: _summary_from(summary_items([m.id for m in malls], g.user, t) if malls else [], malls, t))
+    return jsonify(data)
 
 
 def summary_items(ids, user, t):
@@ -364,13 +389,13 @@ def summary_items(ids, user, t):
     items = collect_tasks(ids, start, end, user, t, open_only=True)
     T = MaintenanceTask
     from ..models import EquipmentCategory, EquipmentItem
-    for due, status, kind, done, mid, cat in db_session.execute(
-            select(T.due_date, T.status, T.kind, T.done_date, T.mall_id, EquipmentCategory.name)
+    for due, status, kind, done, mid, cat, freq in db_session.execute(
+            select(T.due_date, T.status, T.kind, T.done_date, T.mall_id, EquipmentCategory.name, T.frequency)
             .join(Asset, T.asset_id == Asset.id).join(EquipmentItem, Asset.item_id == EquipmentItem.id)
             .join(EquipmentCategory, EquipmentItem.category_id == EquipmentCategory.id)
             .where(T.mall_id.in_(ids), T.due_date.between(start, end), T.status.in_(("done", "cancelled")))):
         items.append({"due_date": iso(due), "status": status, "kind": kind, "done_date": iso(done),
-                      "mall_id": mid, "asset": {"category": cat}, "can_complete": False})
+                      "mall_id": mid, "asset": {"category": cat}, "frequency": freq or "", "can_complete": False})
     return items
 
 

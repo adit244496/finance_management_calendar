@@ -4,7 +4,7 @@ import { CalendarClock, CalendarRange, ChevronLeft, ChevronRight, ChevronsLeft, 
 import MallFilter, { useMallSelection } from '../../components/MallFilter'
 import { Alert, Empty, ErrorBox, PageHeader, Spinner } from '../../components/ui'
 import { apiDownload } from '../../lib/api'
-import { useApp } from '../../lib/context'
+import { hasFootfall, useApp } from '../../lib/context'
 import { addDaysISO, fmtDate, fmtNum, todayISO } from '../../lib/format'
 import { useFetch } from '../../lib/useFetch'
 
@@ -43,7 +43,8 @@ export const EQUIPMENT_VIEWS = [
 export default function ReportPage({ kind, views }) {
   const meta = META[kind]
   const [sp, setSp] = useSearchParams()
-  const selection = useMallSelection()
+  // Footfall & parking: only projects whose segment records footfall and parking
+  const selection = useMallSelection(kind === 'footfall' ? hasFootfall : null)
   const raw = sp.get('view')
   const view = views ? ({ date: 'status' }[raw] || (views[raw] ? raw : 'sheet')) : 'sheet'
   const setParam = (patch) => {

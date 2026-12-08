@@ -46,10 +46,13 @@ function StatusOnDate({ selection, scopeLabel, sp, setParam }) {
   const nav = useNavigate()
   const date = sp.get('date') || addDaysISO(todayISO(), -1) // the DSR is filled for the previous day
   const setDate = (d) => setParam({ date: d })
-  const [onlyDown, setOnlyDown] = useState(false)
+  // ?only= from the dashboard's KPI cards: down (unserviceable), overdue (target date passed), notarget (down, no target date)
+  const only = ['down', 'overdue', 'notarget'].includes(sp.get('only')) ? sp.get('only') : ''
+  const [onlyDown, setOnlyDown] = useState(only === 'down')
   const { data, error, loading, reload } = useFetch('/reports/equipment-status', { mall_ids: selection.param, date })
   const single = data?.single
-  const shown = useMemo(() => (data ? data.rows.filter((r) => !onlyDown || r.unserviceable > 0) : []), [data, onlyDown])
+  const shown = useMemo(() => (data ? data.rows.filter((r) => (!onlyDown || r.unserviceable > 0)
+    && (only !== 'overdue' || r.overdue) && (only !== 'notarget' || (r.unserviceable > 0 && !r.target_date))) : []), [data, onlyDown, only])
   const groups = useMemo(() => groupByCategory(shown), [shown])
 
   const exportCsv = () => {
@@ -170,6 +173,11 @@ function StatusOnDate({ selection, scopeLabel, sp, setParam }) {
               : 'Units added up over the chosen projects · the reason column names the project'}</div>
           </div>
           <div className="toolbar-right no-print">
+            {(only === 'overdue' || only === 'notarget') && (
+              <button type="button" className="btn btn-sm" onClick={() => setParam({ only: '' })} title="Show every equipment again">
+                {only === 'overdue' ? 'Only overdue target dates' : 'Only down with no target date'} ✕
+              </button>
+            )}
             <label className="check"><input type="checkbox" checked={onlyDown} onChange={(e) => setOnlyDown(e.target.checked)} /> Only unserviceable</label>
             <button className="btn btn-sm" onClick={exportCsv}><Download size={15} /> CSV</button>
             <button className="btn btn-sm" onClick={() => window.print()}><Printer size={15} /> Print</button>

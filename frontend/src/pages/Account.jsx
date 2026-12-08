@@ -132,7 +132,13 @@ export default function Account() {
         </section>
         <div className="stack-col">
           <section className="card"><EmailForm /></section>
-          <section className="card"><PasswordForm title={<><KeyRound size={16} /> Change password</>} /></section>
+          <section className="card">
+            <h3><KeyRound size={16} /> Password</h3>
+            <p className="muted small" style={{ margin: 0 }}>
+              Passwords are set and reset only by a user manager (someone with the Users right, under Administration → Users).
+              Ask them if you need a new password. After a reset you choose your own password once, at the next sign-in.
+            </p>
+          </section>
         </div>
       </div>
     </>

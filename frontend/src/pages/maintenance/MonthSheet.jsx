@@ -10,7 +10,11 @@ import TaskModal, { AuthImage, StatusBadge } from './TaskModal'
 const DAY = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const dayLabel = (s) => { const [y, m, d] = s.split('-').map(Number); return `${d} (${DAY[new Date(y, m - 1, d).getDay()]})` }
 
-function WeekBlock({ title, week, onOpen }) {
+const SHOW = { done: (t) => t.status === 'done', open: (t) => t.status !== 'done' && t.status !== 'cancelled', overdue: (t) => t.status === 'overdue' }
+const SHOW_LABEL = { done: 'done jobs', open: 'open jobs', overdue: 'overdue jobs' }
+
+function WeekBlock({ title, week, onOpen, show }) {
+  const items = show ? week.items.filter(SHOW[show]) : week.items
   return (
     <section className="ms-block">
       <div className="ms-block-title">{title}</div>
@@ -22,8 +26,8 @@ function WeekBlock({ title, week, onOpen }) {
           <tr><th className="ms-sno">S.no</th><th className="ms-date">Date (day)</th><th>Equipment Details</th><th className="ms-status">Status</th><th className="ms-pic">Picture</th></tr>
         </thead>
         <tbody>
-          {week.items.length === 0 && <tr><td colSpan={5} className="ms-none">No PPM this week</td></tr>}
-          {week.items.map((t, i) => (
+          {items.length === 0 && <tr><td colSpan={5} className="ms-none">{show && week.items.length ? `No ${SHOW_LABEL[show]} this week` : 'No PPM this week'}</td></tr>}
+          {items.map((t, i) => (
             <tr key={t.key} className={`ms-row st-${t.status}`} onClick={() => onOpen(t)} tabIndex={0}
               onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onOpen(t))}>
               <td className="ms-sno">{i + 1}</td>
@@ -59,6 +63,9 @@ export default function MonthSheet({ mallId, mallName, version, bump }) {
   const [v, setV] = useState(0)
   const { data, error, loading, reload } = useFetch('/maintenance/month-sheet', { mall_id: mallId, year: ym.y, month: ym.m, v: `${version}-${v}` })
   const [open, setOpen] = useState(null)
+  // the KPI cards filter the sheet (done / open / overdue); ?show= comes from the dashboard's cards
+  const [show, setShow] = useState(() => (SHOW[new URLSearchParams(window.location.search).get('show')] ? new URLSearchParams(window.location.search).get('show') : ''))
+  const toggle = (k) => setShow((cur) => (cur === k ? '' : k))
   const shift = (k) => setYm(({ y, m }) => { const i = y * 12 + (m - 1) + k; return { y: Math.floor(i / 12), m: (i % 12) + 1 } })
   const monthName = new Date(ym.y, ym.m - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
   const pct = data?.total ? Math.round((data.done / data.total) * 100) : null
@@ -96,12 +103,16 @@ export default function MonthSheet({ mallId, mallName, version, bump }) {
       {data && (
         <>
           <div className="kpi-row no-print">
-            <Kpi label="PPM jobs this month" value={data.total} />
-            <Kpi label="Done" value={data.done} status={data.total && data.done === data.total ? 'good' : null} />
-            <Kpi label="Complete" value={pct != null ? `${pct}%` : '—'} />
-            <Kpi label="Open" value={data.total - data.done} />
-            <Kpi label="Overdue" value={data.overdue} status={data.overdue ? 'critical' : 'good'} />
+            <Kpi label="PPM jobs this month" value={data.total} onClick={() => setShow('')} active={!show} />
+            <Kpi label="Done" value={data.done} status={data.total && data.done === data.total ? 'good' : null} onClick={() => toggle('done')} active={show === 'done'} />
+            <Kpi label="Complete" value={pct != null ? `${pct}%` : '—'} onClick={() => toggle('done')} active={show === 'done'} />
+            <Kpi label="Open" value={data.total - data.done} onClick={() => toggle('open')} active={show === 'open'} />
+            <Kpi label="Overdue" value={data.overdue} status={data.overdue ? 'critical' : 'good'} onClick={() => toggle('overdue')} active={show === 'overdue'} />
           </div>
+          {show && (
+            <div className="kpi-filter-note no-print">Showing only {SHOW_LABEL[show]}.
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShow('')}>Show all</button></div>
+          )}
           <section className="card ms-card print-sheet">
             <div className="ms-head">
               <Wordmark height={22} />
@@ -109,7 +120,7 @@ export default function MonthSheet({ mallId, mallName, version, bump }) {
               <div className="ms-head-unit">{mallName}</div>
             </div>
             <div className="ms-grid">
-              {data.weeks.map((w) => <WeekBlock key={w.start} title={data.title} week={w} onOpen={setOpen} />)}
+              {data.weeks.map((w) => <WeekBlock key={w.start} title={data.title} week={w} onOpen={setOpen} show={show} />)}
             </div>
           </section>
         </>

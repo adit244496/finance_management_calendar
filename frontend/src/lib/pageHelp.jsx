@@ -89,6 +89,7 @@ export const PAGE_HELP = [
     ],
     more: [
       <>Green = good, amber = keep an eye on it, red = needs attention. Hover a card to see how it is worked out.</>,
+      <>Click a KPI card to open its records, filtered – the module's report for the same projects and dates, the schedule list, the monthly PPM sheet or the compliance register. A card about one day or one project opens just that day or project.</>,
       <>Hover or tap a chart for that day's values; <b>Table</b> shows the same numbers as a table.</>,
       <><b>Project comparison</b> (top right) puts your projects side by side.</>,
       STRIP,
@@ -116,7 +117,7 @@ export const PAGE_HELP = [
       <><b>Repeat</b> fills the missing periods with the same week; <b>Copy FY</b> copies last year's plan; <b>last yr</b> on a row copies that asset only.</>,
       <>Planning opens on 1 Jan, the plan is due on 1 Apr and it locks after 30 Jun (changes after that need a special right and a reason).</>,
       <>A planned job is dated the Monday of its week and turns red if not done by that Sunday.</>,
-      <><b>Download sheet</b> gives the plan in this layout as Excel – pick the frequency and person and type a letter (or x) in one week per period, then <b>Upload sheet</b> (only for next year's plan, from 1 Jan to 31 Mar): you see what changes for each equipment before saving.</>,
+      <><b>Download sheet</b> gives this project's plan in this layout as Excel; <b>Blank template</b> gives the same layout with only the headers, for any project – fill one row per equipment with its project code. Pick the frequency and person and type the frequency's first letter (Y, H, Q, M) in one week per period, then <b>Upload sheet</b> (only for next year's plan, from 1 Jan to 31 Mar; administrators any time, current year too): you see what changes for each equipment before saving.</>,
       DRAFT,
     ],
     terms: ['PPM', 'AMC', 'freq'],
@@ -211,8 +212,8 @@ export const PAGE_HELP = [
   },
   {
     path: '/account', title: 'My account',
-    steps: [<>Change your password – current password, then the new one twice.</>, <>Keep your email address up to date so reminders and reports reach you.</>, <>Choose how compliance reminder emails come to you.</>],
-    more: [<>Passwords need 8+ characters with letters and numbers, and must not contain your username.</>, <>Changing your password signs you out on other devices.</>],
+    steps: [<>See your projects and what you can do in each form.</>, <>Keep your email address up to date so reminders and reports reach you.</>, <>Choose how compliance reminder emails come to you.</>],
+    more: [<>Passwords are set and reset only by a user manager (Users right, Administration → Users). After a reset you choose your own password once, at the next sign-in.</>, <>Passwords need 8+ characters with letters and numbers, and must not contain your username.</>],
   },
   {
     path: '/admin/users', title: 'Users',
@@ -221,7 +222,7 @@ export const PAGE_HELP = [
       <>People see only the projects ticked for them here – administrators too.</>,
       <>On a row: <b>Edit</b> (role, projects, Active), <b>Reset password</b>, and <b>Unlock</b> for someone locked out after wrong passwords.</>,
     ],
-    more: [<>A password set by an administrator is temporary – the user must change it at the next sign-in.</>, <>Extra rights can be given to one person on top of their role.</>],
+    more: [<>A password set by an administrator is temporary – the user must change it at the next sign-in. Users cannot change their password at any other time; resetting it here is the only way.</>, <>Extra rights can be given to one person on top of their role.</>],
   },
   {
     path: '/admin/roles', title: 'Roles & permissions',
@@ -242,6 +243,7 @@ export const PAGE_HELP = [
   { path: '/admin/ai-assistant', title: 'AI assistant', steps: [<>Paste the Claude or Gemini API key, pick the model and press <b>Test connection</b>.</>, <>Choose which one is used, whether the AI may read report figures, and the questions per person per day.</>, <>Switch the online AI <b>On</b> and press <b>Save</b>.</>], more: [<>Project names, the company name, e-mails and phone numbers are hidden from the AI; chats are not stored.</>, <>The Offline tab of the assistant (page help, help search, report builder) always works without a key.</>] },
   { path: '/admin/email-reports', title: 'Email reports', steps: [<>Add an email report: when (daily, weekly, monthly, yearly and the time), which reports and projects, and To / CC.</>, <><b>Send now</b> or send a test to check it.</>, <>See the delivery history of every email.</>], more: [<>Tick Excel to attach the workbook in the DSR layout.</>] },
   { path: '/admin/entry-alerts', title: 'Alert control centre', steps: [<>Switch the daily alerts on or off and choose bell, email or both and the time.</>, <>Choose how many days late before alerting, the look-back and which forms.</>, <><b>Due today</b> previews what the next run sends and to whom.</>] },
+  { path: '/past-data', title: 'Past data from Excel', steps: [<>Choose the dates (default <b>1 April – yesterday</b>) and <b>Download template</b> for Footfall & parking, Outsourced manpower, Equipment status or the Monthly PPM sheet. Only the dates are filled in.</>, <>Send the same file to every project: each types its <b>project code</b> on the rows it fills (insert rows if needed – a blank Date takes the date above). Monthly PPM rows name each job's photos (file name or path).</>, <><b>Upload filled file</b> – for PPM also choose the photos folder – check the preview, then save.</>], more: [<>Administrators only. Days already saved and PPM jobs already done are left as they are. If any row has a mistake – unknown project, footfall for a project that keeps no footfall & parking, a post or equipment not set up, G + A + B + C + Abs ≠ Actual MP, a photo not in the folder – nothing is saved.</>] },
   { path: '/admin/bulk-upload', title: 'Bulk upload', steps: [<>Download the blank template or <b>Export current data</b>.</>, <>Fill or change the sheets (segments, projects, manpower / equipment masters, companies, compliance requirements, allocations, users, PPM schedules). The Bulk upload right covers every master; Users also needs the Users right.</>, <>Upload – check the preview – then save. If any row has a problem, nothing is saved.</>], more: [<>Bulk upload only adds new entries: a row matching an existing segment, project, master item, allocation, user or schedule is an error. Change existing entries on their own pages. Export current data is a reference copy.</>] },
   { path: '/admin/companies', title: 'Companies', steps: [<>Add the companies / legal entities that hold licences (name and short code).</>, <>They are chosen from a list when a compliance record is added or edited.</>], more: [<>A company in use can only be made inactive.</>] },
   { path: '/admin/compliance-requirements', title: 'Compliance requirements', steps: [<>Add categories (e.g. Fire, Lifts, Insurance).</>, <>Under each, add the licences a project may need – issuing authority, Rules / Act and validity.</>, <>They form the checklist used by <b>Add from checklist</b> in the register.</>] },

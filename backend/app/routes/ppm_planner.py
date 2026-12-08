@@ -102,10 +102,11 @@ def _payload(mall, fy):
     manage = g.user.has("maintenance.schedules")
     can_edit, needs_reason, lock_message = edit_check(fy, g.user, t)
     w = window(fy, t)
-    up_ok, up_note = sheet_upload_state(fy, t)
+    up_ok, up_note = sheet_upload_state(fy, t, g.user)
     return {
         # Excel plan sheet: download any time; upload only for the next FY's plan from 1 Jan (see sheet_upload_state)
-        "sheet_upload": up_ok and can_edit and manage, "sheet_upload_note": up_note,
+        # - administrators any time, for the current FY or a later one
+        "sheet_upload": up_ok and _sheet_edit_check(fy, g.user, t)[0] and manage, "sheet_upload_note": up_note,
         "window": w, "status": status_dict(status_row(mall.id, fy)),
         "completeness": completeness(mall.id, fy),
         "can_edit": can_edit, "needs_reason": needs_reason, "lock_message": lock_message,
@@ -118,6 +119,14 @@ def _payload(mall, fy):
         "categories": categories, "rows": rows, "can_manage": manage,
         "assignees": [{"id": u.id, "name": u.display_name} for u in _maintainers(mall.id)] if manage else [],
     }
+
+
+def _sheet_edit_check(fy, user, t):
+    """edit_check for the Excel upload: administrators may also upload a future FY before its planning opens."""
+    allowed, needs_reason, message = edit_check(fy, user, t)
+    if not allowed and user.is_admin and window(fy, t)["state"] == "not_open":
+        return True, False, ""
+    return allowed, needs_reason, message
 
 
 def _fy_param(value):
@@ -288,27 +297,46 @@ def plan_sheet_download():
                     headers={"Content-Disposition": f'attachment; filename="{mall.code}_PPM_plan_FY_{_fy_label(fy)}.xlsx"'})
 
 
+@bp.get("/ppm-plan/template.xlsx")
+@login_required
+def plan_template_download():
+    """Blank year-planner template for any project: the planner's header and column titles only - no project,
+    equipment or plan. Users type project code, equipment, frequency, person and the frequency letter in the weeks."""
+    from flask import Response
+    from ..ppm_plan_sheet import build_template
+    _need()
+    fy = _fy_param(request.args.get("fy"))
+    return Response(build_template(fy, f"PERIODIC PREVENTIVE MAINTENANCE CALENDAR - FISCAL YEAR {_fy_label(fy)}"),
+                    mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="PPM_plan_template_FY_{_fy_label(fy)}.xlsx"'})
+
+
 @bp.post("/ppm-plan/sheet")
 @login_required
 def plan_sheet_upload():
     """Upload a filled-in planner sheet. mode=check (default): what would change per equipment, nothing saved
     (the rows are run through the same checks as Save and rolled back). mode=save (+ reason when locked):
-    save the changed rows exactly like the planner's Save plan."""
-    from ..ppm_plan_sheet import diff, read
+    save the changed rows exactly like the planner's Save plan. A filled-in blank template (any project, one row per
+    equipment with its project code) goes through the same checks for every project in it (_template_upload)."""
+    import io
+    from ..ppm_plan_sheet import diff, read, sheet_kind
     _need("maintenance.schedules")
     mall = get_mall(request.form.get("mall_id"))
     fy = _fy_param(request.form.get("fy"))
-    up_ok, up_note = sheet_upload_state(fy, today())
+    up_ok, up_note = sheet_upload_state(fy, today(), g.user)
     if not up_ok:
         raise ApiError(up_note, 403)
-    allowed, needs_reason, message = edit_check(fy, g.user, today())
+    allowed, needs_reason, message = _sheet_edit_check(fy, g.user, today())
     if not allowed:
         raise ApiError(message or "You cannot change this plan", 403)
     f = request.files.get("file")
     if f is None or not f.filename:
         raise ApiError("Choose the filled-in PPM plan sheet to upload")
+    raw = f.read()
+    if sheet_kind(raw) == "template":
+        return _template_upload(mall, fy, raw, needs_reason)
     data = _payload(mall, fy)
-    sheet = read(mall, fy, data, f.stream)
+    sheet = read(mall, fy, data, io.BytesIO(raw))
     rows, defaults, preview = diff(data, sheet)
     if request.form.get("mode") != "save":
         errors = {}
@@ -339,6 +367,76 @@ def plan_sheet_upload():
           details={**counts, "source": "excel", **({"reason": reason} if needs_reason else {})})
     db_session.commit()
     return jsonify({**_payload(mall, fy), "saved": counts})
+
+
+def _template_upload(current_mall, fy, raw, needs_reason):
+    """The blank template: rows for any of the user's projects (by project code), all-or-nothing across projects."""
+    import io
+    from ..models import Mall
+    from ..ppm_plan_sheet import read_template, template_plan
+    trows = read_template(fy, io.BytesIO(raw))
+    by_code = {m.code.strip().lower(): m for m in db_session.scalars(select(Mall)).unique().all()}
+
+    def resolve(code):
+        m = by_code.get(code.strip().lower())
+        if m is None or (not m.is_active and not g.user.is_admin):
+            return None, f"Unknown project code “{code}” – see Masters → Projects"
+        if not g.user.can_access_mall(m.id):
+            return None, f"You do not have access to project {m.code}"
+        return m, ""
+
+    cache = {}
+
+    def payload_of(m):
+        if m.id not in cache:
+            cache[m.id] = _payload(m, fy)
+        return cache[m.id]
+
+    results, general = template_plan(trows, resolve, payload_of,
+                                     lambda m: [(u.username, u.display_name) for u in _maintainers(m.id)])
+    preview = list(general) + [p for _, _, pv in results for p in pv]
+    if request.form.get("mode") != "save":
+        errors = {}
+        for m, rows, _pv in results:
+            if not rows:
+                continue
+            try:
+                apply_plan(m, fy, rows, {})  # dry run with the real checks
+            except ApiError as e:
+                errs = e.extra.get("row_errors", {}) if getattr(e, "extra", None) else {}
+                errors.update(errs or {f"_{m.code}": f"{m.code}: {e.message}"})
+            db_session.rollback()
+        for p in preview:
+            if p["key"] in errors:
+                p["status"], p["message"] = "error", errors[p["key"]]
+        general_error = " ".join(v for k, v in errors.items() if k.startswith("_"))
+        return jsonify({"rows": preview, "defaults": 0, "needs_reason": needs_reason, "general_error": general_error,
+                        "template": True, "projects": sorted({p.get("project") for p in preview if p.get("project")}),
+                        "summary": {k: sum(1 for p in preview if p["status"] == k) for k in ("new", "changed", "removed", "error")}})
+    bad = [p for p in preview if p["status"] == "error"]
+    if bad:
+        raise ApiError(f"{len(bad)} row(s) of the template need attention - nothing was saved")
+    reason = clean_str(request.form.get("reason"), 500)
+    if needs_reason and len(reason) < 5:
+        raise ApiError("The plan is locked - give a reason for this change (it is recorded in the audit log)",
+                       code="reason_required")
+    todo = [(m, rows) for m, rows, _ in results if rows]
+    if not todo:
+        raise ApiError("Nothing to save - the template matches the current plan")
+    totals = {"created": 0, "updated": 0, "removed": 0}
+    done = []
+    for m, rows in todo:  # any project failing rolls back all of them (nothing is committed before the end)
+        counts = apply_plan(m, fy, rows, {})
+        done.append((m, counts))
+        for k in totals:
+            totals[k] += counts[k]
+    for m, counts in done:
+        audit("ppm_plan_uploaded" if not needs_reason else "ppm_plan_changed_after_lock",
+              f"PPM plan FY {_fy_label(fy)} uploaded from the blank template{' after lock' if needs_reason else ''}: "
+              f"{counts['created']} new, {counts['updated']} updated, {counts['removed']} removed", entity="ppm_plan", mall=m,
+              details={**counts, "source": "excel_template", **({"reason": reason} if needs_reason else {})})
+    db_session.commit()
+    return jsonify({**_payload(current_mall, fy), "saved": totals, "projects": [m.code for m, _ in done]})
 
 
 @bp.post("/ppm-plan/submit")

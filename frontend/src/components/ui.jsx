@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { Link } from 'react-router-dom'
 import { Eye, EyeOff, X } from 'lucide-react'
 import { pageZoom } from '../lib/fitScreen'
 import { GLOSSARY } from '../lib/glossary'
@@ -75,7 +76,26 @@ export function Empty({ title, children, icon: Icon }) {
   )
 }
 
+/** Where the page title goes: the start of the status line (set by Layout). undefined = no Layout (old header row). */
+export const HeaderSlot = createContext(undefined)
+
 export function PageHeader({ title, subtitle, children, eyebrow }) {
+  const slot = useContext(HeaderSlot)
+  if (slot !== undefined) {
+    // Title (and the page's buttons) on the status line; the description is kept only as the title's hover text.
+    // The status line is not printed, so a print-only copy of the title stays on the page.
+    if (!slot) return null
+    return (
+      <>
+        <h1 className="print-only print-page-title">{title}</h1>
+        {createPortal(
+          <div className="bar-title">
+            <h1 title={typeof subtitle === 'string' ? subtitle : undefined}>{title}</h1>
+            {children && <div className="page-actions bar-actions">{children}</div>}
+          </div>, slot)}
+      </>
+    )
+  }
   return (
     // One compact row: section · title │ description (shortened with … when space runs out; full text on hover) · actions
     <div className="page-header">
@@ -134,14 +154,25 @@ export function Field({ label, hint, children, className = '' }) {
 }
 
 /** Compact KPI card: a label and a value. `status` (good | warning | critical) colours the value;
- *  `hint` is shown on hover. */
-export function Kpi({ label, value, status, hint }) {
-  return (
-    <div className={`kpi ${status ? `kpi-${status}` : ''}`} title={hint}>
+ *  `hint` is shown on hover. `to` makes the card a link to the filtered report / list behind the number
+ *  (`onClick` runs first, e.g. to pick the project); `onClick` alone filters the page it is on, and `active`
+ *  marks the card whose filter is showing. */
+export function Kpi({ label, value, status, hint, to, onClick, active }) {
+  const cls = `kpi ${status ? `kpi-${status}` : ''}${to || onClick ? ' kpi-link' : ''}${active ? ' is-active' : ''}`
+  const body = (
+    <>
       <div className="kpi-label">{label}</div>
       <div className="kpi-value">{value ?? '—'}</div>
-    </div>
+    </>
   )
+  if (to) return <Link to={to} className={cls} onClick={onClick} title={`${hint ? `${hint} · ` : ''}Click to see these records`}>{body}</Link>
+  if (onClick) {
+    return (
+      <button type="button" className={cls} onClick={onClick} aria-pressed={!!active}
+        title={`${hint ? `${hint} · ` : ''}${active ? 'Click again to show everything' : 'Click to show only these'}`}>{body}</button>
+    )
+  }
+  return <div className={cls} title={hint}>{body}</div>
 }
 
 /** Numeric input that keeps the raw string while typing. */

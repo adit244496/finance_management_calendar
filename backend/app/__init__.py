@@ -99,7 +99,8 @@ def create_app(overrides: dict | None = None) -> Flask:
     from .routes.reports import bp as reports_bp
     from .routes.system import bp as system_bp
     from .routes.assistant import bp as assistant_bp
-    for bp in (auth_bp, common_bp, forms_bp, reports_bp, admin_bp, system_bp, maintenance_bp, email_bp, bulk_bp, planner_bp, compliance_bp, entry_alerts_bp, assistant_bp):
+    from .routes.past_data import bp as past_data_bp
+    for bp in (auth_bp, common_bp, forms_bp, reports_bp, admin_bp, system_bp, maintenance_bp, email_bp, bulk_bp, planner_bp, compliance_bp, entry_alerts_bp, assistant_bp, past_data_bp):
         app.register_blueprint(bp)
 
     @app.before_request
@@ -113,6 +114,9 @@ def create_app(overrides: dict | None = None) -> Flask:
         resp.headers.setdefault("Referrer-Policy", "same-origin")
         resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         if request.path.startswith("/api/"):
+            if request.method in ("POST", "PUT", "PATCH", "DELETE") and resp.status_code < 400:
+                from .cache import bump
+                bump()  # a save: remembered dashboard / status results are worked out afresh
             resp.headers["Cache-Control"] = "no-store"
             user = getattr(g, "user", None)
             ms = (time.perf_counter() - g.get("t0", time.perf_counter())) * 1000

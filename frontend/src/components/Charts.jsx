@@ -78,7 +78,110 @@ const endLabels = {
   },
 }
 
-function buildConfig({ type, labels, datasets, horizontal, stacked, valueFormat, yMax, yMin, endLabel, dark, integer }) {
+/** Light or dark text for a label drawn on a coloured bar segment. */
+function inkOn(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''))
+  if (!m) return '#ffffff'
+  const n = parseInt(m[1], 16)
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255]
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 165 ? '#1b2a41' : '#ffffff'
+}
+
+/** Numbers on the chart (charts with `values`), only where they fit, so the data can be read without hovering:
+ *  bars – the value at the end of each bar; stacked bars – each segment's value inside it plus the total at the end;
+ *  short lines (up to 14 points) – the value above each point. Dense charts (daily bars, long lines) stay clean. */
+const valueLabels = {
+  id: 'valueLabels',
+  afterDatasetsDraw(chart, _args, opts) {
+    if (!opts?.enabled) return
+    const { ctx, chartArea } = chart
+    const fmt = opts.format || ((v) => v)
+    const horizontal = chart.options.indexAxis === 'y'
+    const shown = chart.data.datasets.map((d, i) => i).filter((i) => chart.isDatasetVisible(i))
+    if (!shown.length) return
+    const n = chart.data.labels.length
+    ctx.save()
+    ctx.font = `600 11px ${FONT}`
+    ctx.textBaseline = 'middle'
+    const text = (v) => String(fmt(v))
+    const isLine = chart.getDatasetMeta(shown[0]).type === 'line'
+    if (isLine) {
+      if (n > 14) { ctx.restore(); return }
+      ctx.textAlign = 'center'
+      shown.forEach((i) => {
+        const meta = chart.getDatasetMeta(i)
+        ctx.fillStyle = chart.data.datasets[i].borderColor || opts.color
+        chart.data.datasets[i].data.forEach((v, j) => {
+          if (v == null) return
+          const pt = meta.data[j]
+          ctx.fillText(text(v), pt.x, Math.max(chartArea.top - 10, pt.y - 11))   // the top padding holds labels of points at the top
+        })
+      })
+      ctx.restore()
+      return
+    }
+    const slot = (horizontal ? chartArea.bottom - chartArea.top : chartArea.right - chartArea.left) / Math.max(n, 1)
+    if (opts.stacked) {
+      const inside = new Array(n).fill(0)   // segment labels drawn per bar
+      shown.forEach((i) => {   // segment values inside the segment, when the segment is big enough
+        const meta = chart.getDatasetMeta(i)
+        const ds = chart.data.datasets[i]
+        chart.data.datasets[i].data.forEach((v, j) => {
+          const el = meta.data[j]
+          if (!v || !el) return
+          const t = text(v)
+          const w = ctx.measureText(t).width
+          const len = horizontal ? Math.abs(el.x - el.base) : Math.abs(el.base - el.y)
+          const thick = horizontal ? el.height : el.width
+          if (horizontal ? (len < w + 8 || thick < 13) : (thick < w + 6 || len < 15)) return
+          inside[j] += 1
+          ctx.fillStyle = inkOn(ds.backgroundColor)
+          ctx.textAlign = 'center'
+          ctx.fillText(t, horizontal ? (el.x + el.base) / 2 : el.x, horizontal ? el.y : (el.y + el.base) / 2)
+        })
+      })
+      ctx.fillStyle = opts.color
+      for (let j = 0; j < n; j++) {   // the total at the end of the bar
+        let total = 0, end = null, parts = 0
+        shown.forEach((i) => {
+          const v = chart.data.datasets[i].data[j]
+          const el = chart.getDatasetMeta(i).data[j]
+          if (v) { total += v; parts += 1; if (el) end = horizontal ? Math.max(end ?? -Infinity, el.x) : Math.min(end ?? Infinity, el.y) }
+        })
+        if (!total || end == null || (parts === 1 && inside[j] && !horizontal)) continue  // one segment: its own label is enough
+        const t = text(Math.round(total * 100) / 100)
+        const w = ctx.measureText(t).width
+        const el = chart.getDatasetMeta(shown[0]).data[j]
+        if (horizontal) { if (slot >= 12) { ctx.textAlign = 'left'; ctx.fillText(t, end + 5, el.y) } }
+        else if (slot >= w + 4) { ctx.textAlign = 'center'; ctx.fillText(t, el.x, end - 8) }
+      }
+      ctx.restore()
+      return
+    }
+    ctx.fillStyle = opts.color
+    shown.forEach((i) => {
+      const meta = chart.getDatasetMeta(i)
+      chart.data.datasets[i].data.forEach((v, j) => {
+        const el = meta.data[j]
+        if (v == null || !el) return
+        const t = text(v)
+        const w = ctx.measureText(t).width
+        if (horizontal) {
+          if (el.height < 10) return
+          ctx.textAlign = 'left'
+          ctx.fillText(t, el.x + 5, el.y)
+        } else {
+          if (el.width + 6 < w && slot / shown.length < w + 4) return
+          ctx.textAlign = 'center'
+          ctx.fillText(t, el.x, el.y - 8)
+        }
+      })
+    })
+    ctx.restore()
+  },
+}
+
+function buildConfig({ type, labels, datasets, horizontal, stacked, valueFormat, yMax, yMin, endLabel, dark, integer, values }) {
   const K = dark ? CHROME.dark : CHROME.light
   const fmt = valueFormat || ((v) => v)
   const isLine = type === 'line'
@@ -86,8 +189,9 @@ function buildConfig({ type, labels, datasets, horizontal, stacked, valueFormat,
   const styled = datasets.map((ds, i) => {
     const base = ds.color || SERIES[i % SERIES.length]
     const color = dark ? darkStep(base) : base
+    const dots = values && isLine && labels.length <= 14
     return isLine
-      ? { borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, pointHitRadius: 12, tension: 0.25,
+      ? { borderWidth: 2, pointRadius: dots ? 3 : 0, pointHoverRadius: 5, pointHitRadius: 12, tension: 0.25,
           spanGaps: false, borderColor: color, backgroundColor: color,
           pointHoverBorderColor: K.surface, pointHoverBorderWidth: 2, ...ds, borderColor: color, backgroundColor: color }
       : { borderRadius: stacked ? 2 : 4, borderSkipped: 'start', maxBarThickness: horizontal ? 18 : 26,
@@ -106,12 +210,13 @@ function buildConfig({ type, labels, datasets, horizontal, stacked, valueFormat,
   return {
     type,
     data: { labels, datasets: styled },
-    plugins: [endLabels],
+    plugins: [endLabels, valueLabels],
     options: {
       responsive: true, maintainAspectRatio: false, animation: { duration: 250 },
       indexAxis: horizontal ? 'y' : 'x',
       interaction: { mode: 'index', intersect: false, axis: horizontal ? 'y' : 'x' },
-      layout: { padding: { right: isLine && endLabel !== false && multi ? 72 : 8, top: 4 } },
+      layout: { padding: { right: isLine && endLabel !== false && multi ? 72 : values && horizontal ? 44 : 8,
+                           top: values && !horizontal ? 18 : 4 } },
       scales: horizontal ? { x: valueAxis, y: catAxis } : { x: catAxis, y: valueAxis },
       plugins: {
         legend: {
@@ -125,6 +230,7 @@ function buildConfig({ type, labels, datasets, horizontal, stacked, valueFormat,
           callbacks: { label: (c) => ` ${c.dataset.label}: ${c.raw == null ? 'no report' : fmt(c.raw)}` },
         },
         endLabels: { enabled: isLine && endLabel !== false && multi, color: K.ink2 },
+        valueLabels: { enabled: !!values, stacked, format: fmt, color: K.ink2 },
       },
     },
   }
@@ -132,12 +238,12 @@ function buildConfig({ type, labels, datasets, horizontal, stacked, valueFormat,
 
 export function ChartCanvas(props) {
   const ref = useRef(null)
-  const { type, labels, datasets, horizontal, stacked, valueFormat, yMax, yMin, endLabel, integer, height = 260 } = props
+  const { type, labels, datasets, horizontal, stacked, valueFormat, yMax, yMin, endLabel, integer, values, height = 260 } = props
   const dark = useTheme().resolved === 'dark'
   useEffect(() => {
-    const chart = new Chart(ref.current, buildConfig({ type, labels, datasets, horizontal, stacked, valueFormat, yMax, yMin, endLabel, dark, integer }))
+    const chart = new Chart(ref.current, buildConfig({ type, labels, datasets, horizontal, stacked, valueFormat, yMax, yMin, endLabel, dark, integer, values }))
     return () => chart.destroy()
-  }, [type, labels, datasets, horizontal, stacked, valueFormat, yMax, yMin, endLabel, dark, integer])
+  }, [type, labels, datasets, horizontal, stacked, valueFormat, yMax, yMin, endLabel, dark, integer, values])
   return <div className="chart-box" style={{ height }}><canvas ref={ref} role="img" aria-label={props.title} /></div>
 }
 

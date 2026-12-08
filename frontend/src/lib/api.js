@@ -10,6 +10,10 @@ export const tokenStore = {
 let onUnauthorized = () => {}
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn }
 
+// Identical GET requests already on their way are sent once: later callers share the answer (as their own copy).
+// Avoids the same heavy report being worked out twice at once (repeated clicks, two parts of a page asking the same).
+const inflight = new Map()
+
 export async function api(path, { method = 'GET', body, params } = {}) {
   let url = `${BASE}/api${path}`
   if (params) {
@@ -18,6 +22,16 @@ export async function api(path, { method = 'GET', body, params } = {}) {
     ).toString()
     if (qs) url += `?${qs}`
   }
+  if (method !== 'GET') return send(url, path, method, body)
+  const key = `${tokenStore.get() || ''} ${url}`
+  const running = inflight.get(key)
+  if (running) return running.then((d) => (d && typeof d === 'object' ? structuredClone(d) : d))
+  const p = send(url, path, method, body).finally(() => inflight.delete(key))
+  inflight.set(key, p)
+  return p
+}
+
+async function send(url, path, method, body) {
   const headers = {}
   const token = tokenStore.get()
   if (token) headers.Authorization = `Bearer ${token}`

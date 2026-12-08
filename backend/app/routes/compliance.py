@@ -715,8 +715,23 @@ def summary():
     # licences in hand whose expiry falls in each of the next 12 months (this month first) - for the Dashboard graph
     months = [((t.year * 12 + t.month - 1 + i) // 12, (t.month - 1 + i) % 12 + 1) for i in range(12)]
     expiring = {ym: 0 for ym in months}
+    states = ("valid", "applied", "due", "missing", "expired")
+    by_cat = {c.id: dict.fromkeys(states, 0) for c in cats}
+    by_company = {}
+    outlook_labels = ["Expired", "Within 30 days", "31–90 days", "91–180 days", "181–365 days", "Over a year", "No expiry date"]
+    outlook = dict.fromkeys(outlook_labels, 0)
     for it in items:
         f = facts(it, t, window)
+        if f["state"] != "na":
+            by_cat.setdefault(it.category_id, dict.fromkeys(states, 0))[f["state"]] += 1
+            co = by_company.setdefault(it.company.name if it.company else "No company", [0, 0])
+            co[0] += 1
+            co[1] += 1 if f["compliant"] else 0
+        if f["state"] not in ("na", "missing"):   # licences in hand: how long until they expire
+            left = f["days_left"]
+            outlook["No expiry date" if left is None else "Expired" if left < 0 else "Within 30 days" if left <= 30
+                    else "31–90 days" if left <= 90 else "91–180 days" if left <= 180 else "181–365 days" if left <= 365
+                    else "Over a year"] += 1
         if f["attention"]:
             urgent.append({"id": it.id, "mall": it.mall.code, "particulars": it.particulars, "location": it.location,
                            "category": it.category.name, "expiry_date": iso(it.expiry_date), **f})
@@ -733,6 +748,10 @@ def summary():
                       "counts": per[m.id]["counts"], "cells": {str(cid): v for cid, v in per[m.id]["cells"].items()}} for m in malls],
         "urgent": urgent[:25],
         "expiring": [{"month": f"{y}-{m:02d}", "count": expiring[(y, m)]} for y, m in months],
+        "by_category_state": [{"category": c.name, **by_cat.get(c.id, dict.fromkeys(states, 0))} for c in cats],
+        "outlook": [{"label": k, "count": outlook[k]} for k in outlook_labels],
+        "by_company": sorted(({"company": k, "applicable": v[0], "pct": round(v[1] * 100 / v[0], 1) if v[0] else None}
+                              for k, v in by_company.items()), key=lambda x: (x["pct"] if x["pct"] is not None else 101, x["company"])),
     })
 
 

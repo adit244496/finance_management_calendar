@@ -596,6 +596,7 @@ export default function PpmPlanner({ mallId, mallName, bump }) {
               <Pencil size={15} /> {data?.window.state === 'locked' ? 'Change plan (after lock)' : `Plan FY ${fy}-${String(fy + 1).slice(-2)}`}
             </button>
           )}
+          {editing && data && <PlanSheetFile mallId={mallId} fy={fy} downloadOnly />}
           {editing && (
             <>
               <button className="btn btn-sm" onClick={copyPrevious} title="Use last year's planned weeks as a starting point"><CopyPlus size={15} /> Copy FY {fy - 1}-{String(fy).slice(-2)}</button>

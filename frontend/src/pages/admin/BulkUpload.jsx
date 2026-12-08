@@ -226,7 +226,7 @@ export default function BulkUpload() {
           <span className="step-n">1</span>
           <div className="step-body">
             <h3>Download the workbook</h3>
-            <p className="muted">{usersOnly ? 'One Users sheet, with dropdowns for roles and Yes / No.' : 'One sheet per master, with dropdowns for roles, segments, frequencies, validity and Yes / No.'}</p>
+            <p className="muted">{usersOnly ? 'One Users sheet. Type the role name (its column note lists the roles); Yes / No from a dropdown.' : 'One sheet per master. Type segment and role names (each column note lists the valid names); frequencies, validity and Yes / No have dropdowns.'}</p>
             <div className="step-actions">
               <button className="btn" onClick={() => download(false)} disabled={!!downloading}>
                 {downloading === 'blank' ? <span className="spinner" /> : <FileDown size={16} />} Blank template

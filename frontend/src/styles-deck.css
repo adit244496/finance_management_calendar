@@ -651,3 +651,36 @@
 @media (min-width: 641px) {
   .cx-scroll, .ep-scroll, .history-card .table-scroll { max-height: none; overflow-x: auto; overflow-y: hidden; }
 }
+
+/* ---------- page title on the status line: title + page buttons left, today's status right (one line, wraps if crowded) ---------- */
+.ticker { flex-wrap: wrap; overflow: visible; white-space: normal; row-gap: 6px; position: relative; z-index: 20; min-height: 48px; padding-top: 6px; padding-bottom: 6px; }
+.bar-slot { display: contents; }
+.bar-title { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; min-width: 0; }
+.bar-title h1 { margin: 0; font-size: 19px; font-weight: 700; line-height: 1.2; letter-spacing: -.02em; color: var(--ink); white-space: nowrap; }
+.bar-actions { flex: 0 1 auto; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; width: auto; }
+.bar-actions .btn { min-height: 30px; padding: 4px 11px; font-size: 13px; border-radius: 8px; }
+.bar-actions .btn-sm { min-height: 28px; padding: 3px 10px; font-size: 12.5px; }
+.tk-chips { margin-left: auto; display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+.tk-chips.is-loading { min-height: 26px; }
+.tk-sync { margin-left: 0; padding: 5px; }
+.print-page-title { margin: 0 0 10px; font-size: 18px; }
+@media (max-width: 900px) {
+  .ticker { min-height: 42px; gap: 8px 10px; }
+  .bar-title { gap: 6px 10px; }
+  .bar-title h1 { font-size: 16px; white-space: normal; }
+  .bar-actions { width: auto; }
+  .tk-chips { gap: 8px; }
+  .tk-l { display: none; }                         /* phones: icon + number only (the label is the hover / long-press text) */
+  .tk-live { padding: 3px 6px; }
+  .tk-x { gap: 4px; }
+}
+@media print { .print-page-title { display: block; } }
+
+/* ---------- Dashboard: three charts per row (two on narrower windows, one on phones) ---------- */
+@media (min-width: 1200px) {
+  .chart-grid.dash-charts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+}
+.dash-charts .chart-card { min-width: 0; padding: 14px 14px 10px; }
+.dash-charts .chart-card .card-head { flex-wrap: wrap; gap: 6px 10px; margin-bottom: 6px; }
+.dash-charts .chart-card .card-head h3 { font-size: 14.5px; }
+.dash-charts .chart-card .card-sub { font-size: 12px; }

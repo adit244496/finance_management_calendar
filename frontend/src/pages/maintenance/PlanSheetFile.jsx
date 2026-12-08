@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { FileDown, FileUp } from 'lucide-react'
+import { FileDown, FileSpreadsheet, FileUp } from 'lucide-react'
 import { Alert, Field, Modal } from '../../components/ui'
 import { apiDownload, apiForm } from '../../lib/api'
 import { useApp } from '../../lib/context'
@@ -7,12 +7,14 @@ import { useApp } from '../../lib/context'
 const STATUS = { new: ['New', 'is-new'], changed: ['Changes', 'is-replace'], removed: ['Removed', 'is-locked'], error: ['Error', 'is-error'] }
 
 /**
- * The year plan as Excel, like the Daily entry sheets: "Download sheet" gives the planner in its own layout
- * (filled with the current plan) any time; "Upload sheet" - only for the next FY's plan, from 1 Jan until the
- * current year ends - reads a filled-in sheet back, shows per equipment what saving would change (with the same
- * checks as Save plan) and saves it in one go.
+ * The year plan as Excel, like the Daily entry sheets: "Download sheet" gives this project's planner in its own
+ * layout (filled with the current plan) any time; "Blank template" gives the same layout with nothing in it, for any
+ * project (one row per equipment: project code, system, equipment, frequency, person). Planned weeks are marked with
+ * the frequency's first letter (Y / H / Q / M). "Upload sheet" - only for the next FY's plan, from 1 Jan until the
+ * current year ends (administrators: any time, current FY too) - reads either file back, shows per equipment (and
+ * project) what saving would change, with the same checks as Save plan, and saves it in one go.
  */
-export default function PlanSheetFile({ mallId, fy, canUpload, uploadNote, busyEditing, onSaved }) {
+export default function PlanSheetFile({ mallId, fy, canUpload, uploadNote, busyEditing, onSaved, downloadOnly }) {
   const { mall, notify } = useApp()
   const [open, setOpen] = useState(false)
   const [file, setFile] = useState(null)
@@ -23,9 +25,10 @@ export default function PlanSheetFile({ mallId, fy, canUpload, uploadNote, busyE
   const input = useRef(null)
   const label = `FY ${fy}-${String(fy + 1).slice(-2)}`
 
-  const download = async () => {
+  const download = async (blank) => {
     try {
-      await apiDownload('/maintenance/ppm-plan/sheet.xlsx', { mall_id: mallId, fy }, `${mall?.code || 'project'}_PPM_plan_${label.replace(' ', '_')}.xlsx`)
+      if (blank) await apiDownload('/maintenance/ppm-plan/template.xlsx', { fy }, `PPM_plan_template_${label.replace(' ', '_')}.xlsx`)
+      else await apiDownload('/maintenance/ppm-plan/sheet.xlsx', { mall_id: mallId, fy }, `${mall?.code || 'project'}_PPM_plan_${label.replace(' ', '_')}.xlsx`)
     } catch (e) {
       notify(e.message, 'error')
     }
@@ -60,7 +63,7 @@ export default function PlanSheetFile({ mallId, fy, canUpload, uploadNote, busyE
     setBusy(true); setError('')
     try {
       const res = await send(file, 'save')
-      notify(`PPM plan uploaded – ${res.saved.created} new, ${res.saved.updated} updated, ${res.saved.removed} removed`)
+      notify(`PPM plan uploaded${res.projects?.length ? ` for ${res.projects.join(', ')}` : ''} – ${res.saved.created} new, ${res.saved.updated} updated, ${res.saved.removed} removed`)
       close()
       onSaved?.(res)
     } catch (e) {
@@ -72,16 +75,19 @@ export default function PlanSheetFile({ mallId, fy, canUpload, uploadNote, busyE
 
   return (
     <>
-      <button className="btn btn-sm" onClick={download} title={`The ${label} plan as an Excel sheet in this layout – fill it in and upload it back`}>
+      <button className="btn btn-sm" onClick={() => download(false)} title={`The ${label} plan of ${mall?.code || 'this project'} as an Excel sheet in this layout (planned weeks show the frequency letter) – change it and upload it back`}>
         <FileDown size={15} /> Download sheet
       </button>
-      {canUpload && (
+      <button className="btn btn-sm" onClick={() => download(true)} title={`Blank ${label} template in this layout for any project – only the headers. Fill one row per equipment (project code, equipment, frequency, person) and type the frequency letter (Y, H, Q, M) in the planned weeks`}>
+        <FileSpreadsheet size={15} /> Blank template
+      </button>
+      {!downloadOnly && canUpload && (
         <button className="btn btn-sm" onClick={() => (busyEditing ? notify('Save or cancel your changes on the planner first', 'error') : setOpen(true))}
           title={`Upload the filled-in ${label} plan sheet – it takes effect from ${label}`}>
           <FileUp size={15} /> Upload sheet
         </button>
       )}
-      {!canUpload && uploadNote && (
+      {!downloadOnly && !canUpload && uploadNote && (
         <button className="btn btn-sm" disabled title={uploadNote} aria-label={`Upload sheet – ${uploadNote}`}><FileUp size={15} /> Upload sheet</button>
       )}
       {open && (
@@ -94,8 +100,8 @@ export default function PlanSheetFile({ mallId, fy, canUpload, uploadNote, busyE
           </>}>
           <div className="xl-drop">
             <ol className="xl-steps">
-              <li><strong>Download sheet</strong> on the Year planner and open it in Excel. The uploaded plan takes effect from {label}.</li>
-              <li>In the yellow boxes pick the <strong>Frequency</strong> and <strong>Assigned to</strong>, and type the letter (or x) in <strong>one week of every period</strong>. Keep the layout – do not add, remove or move rows or columns.</li>
+              <li><strong>Download sheet</strong> (this project's current plan) or <strong>Blank template</strong> (any project – one row per equipment with its <strong>project code</strong>) and open it in Excel. The uploaded plan is for {label}.</li>
+              <li>Fill the yellow boxes: <strong>Frequency</strong>, <strong>Assigned to</strong>, and the frequency's first letter – <strong>Y</strong> yearly, <strong>H</strong> half-yearly, <strong>Q</strong> quarterly, <strong>M</strong> monthly – in <strong>one week of every period</strong>. Weekly needs no letters. Keep the layout – do not add, remove or move columns.</li>
               <li>Choose the filled-in file below. You'll see what changes for each equipment before anything is saved.</li>
             </ol>
             <input ref={input} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -115,11 +121,12 @@ export default function PlanSheetFile({ mallId, fy, canUpload, uploadNote, busyE
               {preview.defaults > 0 && <Alert type="info">{preview.defaults} system default person{preview.defaults > 1 ? 's' : ''} will change.</Alert>}
               {rows.length > 0 && (
                 <table className="table no-stack">
-                  <thead><tr><th>Equipment</th><th>What happens</th><th>Details</th></tr></thead>
+                  <thead><tr>{preview.template && <th>Project</th>}<th>Equipment</th><th>What happens</th><th>Details</th></tr></thead>
                   <tbody>
                     {rows.map((r) => (
                       <tr key={r.key}>
-                        <td><strong>{r.asset}</strong><div className="muted small">{r.category} · Excel row {r.excel_row}</div></td>
+                        {preview.template && <td><strong>{r.project || '–'}</strong></td>}
+                        <td><strong>{r.asset}</strong><div className="muted small">{r.category ? `${r.category} · ` : ''}Excel row {r.excel_row}</div></td>
                         <td className="st"><span className={`xl-st ${STATUS[r.status]?.[1] || ''}`}>{STATUS[r.status]?.[0] || r.status}</span></td>
                         <td>{r.message}</td>
                       </tr>

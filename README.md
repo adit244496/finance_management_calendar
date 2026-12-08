@@ -69,10 +69,11 @@ A service can be done any time within its period and becomes overdue after the d
 - **While planning:** the Frequency and Assigned-to pickers scroll with the weeks so they do not cover them.
 - **Laptops:** they keep the full paper layout.
 
-**Year plan in Excel** (Year planner → **Download sheet** / **Upload sheet**, like the Daily entry sheets; `app/ppm_plan_sheet.py`):
-- **Download sheet:** gives the FY plan in the planner's own layout: title, AmbujaNeotia block, MONTH & YEAR / WEEK / Monday … Sunday rows, then per system a heading row (its ASSIGNED TO box is the system's default person) and one row per equipment: SL No, EQUIPMENT DETAILS, FREQUENCY, ASSIGNED TO and one column per week. The sheet is filled with the current plan; a "How to fill in" sheet explains it.
-- **Filling it in:** type only in the yellow boxes. Pick the Frequency and Assigned to from the drop-downs and type the letter (or any mark, e.g. x) in one week of every period; a typed mark turns blue. Weekly needs no marks. Grey boxes (✓ done / – skipped jobs, weeks before a schedule starts, the weekly W) are information only.
-- **When:** Download sheet works any time, for any year. **Upload sheet** is only for the **next** financial year's plan. It opens on 1 Jan (when planning for that year opens) and closes when the current year ends on 31 Mar, and the uploaded plan takes effect from that next FY. The server refuses other uploads; outside that time the button is greyed out with the reason.
+**Year plan in Excel** (Year planner → **Download sheet** / **Blank template** / **Upload sheet**, like the Daily entry sheets; `app/ppm_plan_sheet.py`):
+- **Download sheet:** gives the FY plan in the planner's own layout: title, AmbujaNeotia block, MONTH & YEAR / WEEK / Monday … Sunday rows, then per system a heading row (its ASSIGNED TO box is the system's default person) and one row per equipment: SL No, SYSTEM (the system heading repeated on each row - information only), EQUIPMENT DETAILS, FREQUENCY, ASSIGNED TO and one column per week. The sheet is filled with the selected project's current plan (planned weeks show the frequency letter Y / H / Q / M); a "How to fill in" sheet explains it. Both downloads are also available while editing the plan.
+- **Blank template** (`/maintenance/ppm-plan/template.xlsx?fy=`): one template for **every project** - only the title, the calendar header (months, weeks, days of the FY) and the column titles **PROJECT CODE | SL No | SYSTEM | EQUIPMENT DETAILS | FREQUENCY | ASSIGNED TO | weeks**, with empty yellow rows; no project, equipment, people or plan in it. Users fill one row per equipment (one file can hold several projects; an equipment can have two rows with different frequencies, which adds a second schedule). On upload each row is matched to that project's existing equipment (name as in Masters → Project configuration; spaces and # do not matter); unknown project codes, projects the user is not assigned to, unknown equipment (with close-name suggestions), a SYSTEM that does not fit, a missing frequency or a wrong letter are errors. Equipment not in the file keeps its plan; the template cannot stop a PPM (do that on the planner). All projects in the file are saved together or not at all, one audit entry per project.
+- **Filling it in:** type only in the yellow boxes. Pick the Frequency and Assigned to from the drop-downs and type the frequency's **first letter** in one week of every period - **Y** yearly, **H** half-yearly, **Q** quarterly, **M** monthly; a right letter turns blue (in the blank template a letter that does not fit the row's frequency turns red). A letter that does not match the frequency is refused on upload. 0 or blank means not planned; in the project sheet other marks from older files (1, x) still count. Weekly needs no marks. Weeks of jobs already recorded show the frequency letter on green (done) or grey (skipped) and cannot be changed from the sheet; plain grey boxes (weeks before a schedule starts, the weekly W) are information only. Sheets downloaded before the SYSTEM column was added still upload.
+- **When:** Download sheet works any time, for any year. **Upload sheet** is only for the **next** financial year's plan. It opens on 1 Jan (when planning for that year opens) and closes when the current year ends on 31 Mar, and the uploaded plan takes effect from that next FY. The server refuses other uploads; outside that time the button is greyed out with the reason. **Administrators** (super admin) can upload any time, for the current financial year or a later one; after the 1 Jul lock a reason is required (audit log) and weeks already done or skipped stay as they are.
 - **Upload sheet:** first shows per equipment what saving would do (New / Changes / Removed / Error, with the Excel row), using exactly the same checks as Save plan (one week per period, every period planned, a person to do it …). Nothing is saved while any row has an error. 
 - **Saving:** saves through the same code as the planner (audit action `ppm_plan_uploaded`, or `ppm_plan_changed_after_lock`). The sheet only uploads for its own project and FY.
 - **Rights:** downloading needs the maintenance view right; uploading needs the right to plan.
@@ -232,6 +233,11 @@ Enter no longer saves a form by accident.
 - **Breakdown / extra servicing form:** a **Find the equipment** search above the asset list. Every word typed must match the name or category (e.g. "dg 2"), and a single match is selected automatically.
 - **Login page:** a line tells users who forgot their password, or are locked out, to ask their administrator.
 - **Dashboard:** *Equipment availability* is coloured by its own value (95% or more green, 85% or more amber, otherwise red). The number of overdue repair targets is shown on hover.
+- **Clickable KPI cards:** every KPI card opens the records behind it, filtered.
+  - **Dashboard footfall / manpower / equipment cards** open that module's report for the Dashboard's projects and dates (`?malls=&from=&to=`). A card about one day (busiest, quietest, best collection, lowest attendance, most U/S) opens that day; *Lowest project* opens that project. Equipment cards open *Status on date* for the latest reported day, with `?only=down` (Only unserviceable ticked), `only=overdue` or `only=notarget`. *Lowest service* cards cannot narrow by service, so they open the period (manpower) or the unserviceable list (equipment).
+  - **AMC / PPM cards:** Overdue / Due this week open the Schedule list with that status (`?view=list&status=`). *Waiting for me* opens it with the new **Due or overdue** status and the user as Assigned to. *Done this month* / *PPM compliance* open the Monthly PPM sheet (`?show=done`), *Open breakdowns* the breakdown list. When the Dashboard has one project picked, those switch to it.
+  - **Legal compliance cards** open the Compliance register with that state (`/compliance?state=expired|due|applied|missing|valid`).
+  - **In place:** on the Compliance register and the Monthly PPM sheet the cards filter the page itself (click again, or *Show all*, to clear). The Monthly PPM sheet's Done / Open / Overdue cards show only those jobs.
 
 **Unsaved work:**
 - Leaving a page with unsaved entries asks first. This covers menu clicks, the Back button, changing mall or week, and closing the tab.
@@ -282,7 +288,7 @@ Projects are grouped by their **segment**, which you set on the **Masters → Pr
 - deactivate one, which hides it from the Projects form while projects already in it keep it;
 - delete one, which is allowed only when no project uses it.
 
-At least one segment must stay active. Bulk upload accepts any segment in the master, and its template dropdown lists the active ones. A factory reset restores the four default segments.
+At least one segment must stay active. Bulk upload accepts any segment in the master (typed in the template; the column note lists the active ones). A factory reset restores the four default segments.
 
 **On the page you can also:**
 - **Send now**, to everyone or to one test address;
@@ -353,6 +359,18 @@ Privacy of company data:
   asked and which tools ran – not the text.
 - Use business API accounts: Anthropic does not train on API data by default; for Gemini use a billing-enabled key.
 
+## Past data from Excel (Daily entry → Past data, administrators)
+
+Catch-up of historic data (e.g. 1 April to yesterday) from projects that kept it outside the app. `app/past_data.py`, `routes/past_data.py` (`/api/past-data/<kind>/template.xlsx?from=&to=`, `/check`, `/save`), page `pages/PastData.jsx` (`/past-data`, admins only; no project picker - one file for every project).
+- **Templates** (kind = `footfall`, `manpower`, `equipment`, `ppm`) are blank: a title, the column titles and yellow rows with only **Date** and **Day** filled in for the chosen range (at most 366 days, not after today). Every row has a **Project code**; one file can hold several projects.
+  - Footfall & parking: one row per date - Mall / INOX footfall, 2W / 4W numbers, collection, free, note.
+  - Outsourced manpower: per date as many rows as the project with the most posts - Service, Post, G, A, B, C, Abs, Actual MP.
+  - Equipment status: per date as many rows as the project with the most equipment - System, Equipment, Total No's (blank = the project's number), S, U/S, U/S from, Target date, Remarks.
+  - Monthly PPM sheet: per date a few rows (from the busiest project-week of the last year) - System, Equipment, Frequency, Performed by, Result (OK / Issue found / Partial), Remarks, **Photo 1-6** (file name or path). A row completes that equipment's PPM job of the same planned week / week / month / quarter / half-year / year as its Date; Frequency is needed only when the equipment has several schedules open then.
+  - Rows can be inserted; a row with a blank Date takes the date of the row above. Rows with nothing typed are ignored.
+- **Upload**: a preview per project + date (PPM: per row) - New / Already saved (skipped) / Mistake. Days already saved and PPM jobs already done or skipped are left as they are. Any mistake blocks the save: unknown or unassigned project code, **footfall typed for a project whose segment keeps no footfall & parking**, a post / equipment not set up for the project, the Daily entry checks (G + A + B + C + Abs = Actual MP, S + U/S ≤ Total, U/S from …), a PPM job that cannot be found or is in the file twice, missing Performed by, a photo not in the chosen folder.
+- **Saving**: DSR days in one go through the Daily entry save code (audit entry per day plus one "past data uploaded" entry). PPM: the photos folder is chosen in the browser (or photo files added) and photos are matched by file name (more of the path when two have the same name); jobs and photos are sent in batches of about 35 MB, each batch re-checks the whole file; jobs are completed like the PPM form (done date, performed by, result, remarks, photos). If a batch fails, uploading the same file again saves the rest (saved jobs are skipped).
+
 ## Bulk Excel upload (masters & users)
 
 **Masters → Bulk upload** adds new entries from one workbook. **It only adds – it never changes or deletes existing data.** Existing entries are changed on their own pages (Masters, Users, PPM schedules).
@@ -377,7 +395,7 @@ Privacy of company data:
 
 **Getting the workbook:**
 - **Blank template** for new entries. **Export current data** gives the same workbook pre-filled with what exists – a reference / backup copy (uploading it back is refused row by row, since every row already exists).
-- It includes dropdowns (roles, segments, frequencies, validity, Yes/No) and a column note on every header.
+- It includes dropdowns for frequencies, validity and Yes/No, and a column note on every header. **Segment** (Projects sheet) and **Role** (Users sheet) are typed, not picked: their column notes list the current names, and the upload still checks that the typed name exists (any capitals).
 
 **How rows are applied (add only):**
 - Rows are matched on the columns above. **A row that matches something that already exists is an error** – e.g. the segment *Residentials* (any spelling), an existing project code, username, allocation or PPM schedule.
@@ -433,7 +451,7 @@ It works the same on SQLite and PostgreSQL, so you don't need `pg_dump`. It can 
 | Area | What's included |
 |---|---|
 | **Authentication** | Signed bearer tokens with a configurable lifetime. Changing a password invalidates existing sessions. Sign-out is logged. |
-| **Password policy** | 8+ characters, letters and numbers, must not contain the username. The default admin and any password set by an administrator are temporary: the user must change them at first sign-in. |
+| **Password policy** | 8+ characters, letters and numbers, must not contain the username. The default admin and any password set by an administrator are temporary: the user must change them at first sign-in. Apart from that one change, users cannot change their own password – there is no "Change password" on My account and the server refuses it; only users with the **Users** right set or reset passwords (Administration → Users). |
 | **Account lockout** | After 5 failed sign-ins (configurable), the account is locked for 15 minutes. Admins can unlock it from **Users**. |
 | **Authorisation** | Role-based permissions per form (view / edit), dashboard access, a back-dating window, mall-wise access, and admin-only masters. All of it is enforced on the server. |
 | **Mall access** | Every user – Administrators and Super Admins included – works only with the malls ticked for them on the Users page: data, reports, dashboard, legal compliance, maintenance, alerts and the admin pages (users, malls, mall configuration, bulk upload, email reports, audit log). With one mall there is nothing to choose (no mall picker or project filter); with several, the filters list only those. A mall you create is assigned to you. Users with malls outside yours are hidden and can't be changed by you, and you can only give your own malls. Company-wide actions (clearing all malls, full reset, “All projects” email schedules, Alert control centre settings) need access to every mall. |
@@ -659,6 +677,8 @@ Built and measured for **10+ years of daily reports for 15+ projects** (tested w
 **Live strip:** counts overdue jobs and open breakdowns directly (`ppm_counts`), without building job details.
 
 **Maintenance summary** (Dashboard → AMC / PPM): builds full details only for the open jobs it lists; done and cancelled jobs are read as the few fields the charts need.
+
+**Remembered results** (`app/cache.py`): the AMC / PPM summary and the live strip are worked out once and reused for up to 60 seconds per user. Any successful save anywhere forgets them at once, so figures are never stale after a change. Identical requests that arrive together share one calculation instead of queueing behind each other. In the browser, an identical request that is already on its way is sent only once (`lib/api.js`). Measured on the demo data: AMC / PPM summary 0.8 s the first time, then about 10 ms; 8 simultaneous requests 0.7 s instead of 9.3 s.
 
 **Date-wise reports and their Excel download:** read report entries as plain rows.
 

@@ -46,6 +46,8 @@ export default function Compliance() {
   const setOpen = (id) => { const n = new URLSearchParams(sp); if (id) n.set('open', String(id)); else n.delete('open'); setSp(n) }
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }))
   const k = data?.kpis
+  // a KPI card shows only its records (same as the status buttons); clicking it again shows everything
+  const pickState = (state) => ({ active: f.state === state, onClick: () => setF((x) => ({ ...x, state: x.state === state ? '' : state })) })
   const single = opts?.malls.length === 1
   const canAdd = !!opts?.malls.some((m) => m.edit_categories.length)
   const mallName = (id) => opts?.malls.find((m) => m.id === Number(id))
@@ -95,13 +97,13 @@ export default function Compliance() {
       )}
       {k && (
         <div className="kpi-row">
-          <Kpi label="Compliance" value={k.pct == null ? '—' : `${k.pct}%`} status={k.pct == null ? null : k.pct >= 95 ? 'good' : k.pct >= 80 ? 'warning' : 'critical'} hint={`${k.compliant} of ${k.applicable} applicable`} />
-          <Kpi label="Expired" value={k.expired + k.expired_applied} status={k.expired + k.expired_applied ? 'critical' : null} hint={k.expired_applied ? `${k.expired_applied} with renewal applied` : 'Renew or apply now'} />
-          <Kpi label={`Due in ${data.due_window} days`} value={k.due} status={k.due ? 'warning' : null} />
-          <Kpi label="Renewal applied" value={k.applied} hint="Waiting for the authority" />
-          <Kpi label="Not obtained" value={k.missing} status={k.missing ? 'critical' : null} />
-          <Kpi label="Valid" value={k.valid} />
-          <Kpi label="Not applicable" value={k.na} />
+          <Kpi label="Compliance" value={k.pct == null ? '—' : `${k.pct}%`} status={k.pct == null ? null : k.pct >= 95 ? 'good' : k.pct >= 80 ? 'warning' : 'critical'} hint={`${k.compliant} of ${k.applicable} applicable`} {...pickState('')} />
+          <Kpi label="Expired" value={k.expired + k.expired_applied} status={k.expired + k.expired_applied ? 'critical' : null} hint={k.expired_applied ? `${k.expired_applied} with renewal applied` : 'Renew or apply now'} {...pickState('expired')} />
+          <Kpi label={`Due in ${data.due_window} days`} value={k.due} status={k.due ? 'warning' : null} {...pickState('due')} />
+          <Kpi label="Renewal applied" value={k.applied} hint="Waiting for the authority" {...pickState('applied')} />
+          <Kpi label="Not obtained" value={k.missing} status={k.missing ? 'critical' : null} {...pickState('missing')} />
+          <Kpi label="Valid" value={k.valid} {...pickState('valid')} />
+          <Kpi label="Not applicable" value={k.na} {...pickState('na')} />
         </div>
       )}
       <div className="filter-bar">

@@ -8,8 +8,10 @@ import { useFetch } from '../lib/useFetch'
  * Selected projects for the reports, kept in the URL as ?malls=1,2,3 (none = every project the user has).
  * Returns { ids, param, setIds, all, malls } - `param` is what the API takes as mall_ids ('' = all).
  */
-export function useMallSelection() {
-  const { malls } = useApp()
+export function useMallSelection(only) {
+  // `only`: keep just the projects it accepts (e.g. hasFootfall - footfall & parking exist only for some segments)
+  const { malls: everyMall } = useApp()
+  const malls = useMemo(() => (only ? (everyMall || []).filter(only) : everyMall), [everyMall, only])
   const [sp, setSp] = useSearchParams()
   const raw = sp.get('malls') || ''
   const known = useMemo(() => new Set((malls || []).map((m) => m.id)), [malls])
