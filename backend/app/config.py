@@ -100,7 +100,7 @@ def build_database_url() -> str:
 
 class Config:
     APP_NAME = "Facility DSR"
-    APP_VERSION = "2.0.0"
+    APP_VERSION = "1.0"
     ON_AZURE = ON_AZURE
     DATA_DIR = str(INSTANCE_DIR)
     # "production" refuses the development secret key and sends HSTS over HTTPS. Azure defaults to production.
