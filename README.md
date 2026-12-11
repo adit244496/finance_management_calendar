@@ -130,6 +130,10 @@ Replaces the old Contracts & renewals module. It keeps each project's statutory 
   - location / block, number of units, licence / registration number, issuing authority, Rules / Act;
   - validity, issue date, expiry date (the expiry can be worked out from the issue date + validity);
   - status and remarks, plus licence copies and other documents (PDF, Word, Excel or images, up to 20 MB each, stored under `instance/uploads/compliance`).
+  - Documents can be chosen right in the **New record** / **Edit** form (section *Licence copy & documents*); they are uploaded as soon as the record is saved. If the upload fails, the record stays saved and the message says to upload them from the record.
+  - On the record, each document has **Download**; PDFs and photos also have **Preview**, which opens the file in a new browser tab (clicking the file name previews it too). Word / Excel files are download-only, as browsers cannot show them.
+  - **Renewed / Licence obtained** has its own *New licence copy & documents* picker. Files attached there replace the record's current documents: the earlier documents are deleted permanently (after a confirmation) once the new ones are stored – a failed upload leaves them in place. Renewing without attachments keeps the documents. The audit log lists the deleted file names (`compliance_documents_replaced`).
+  - Chosen PDFs / photos (New record, Edit, Renewed) have **Preview** before saving: the file opens from the computer in a new tab, nothing is uploaded until Save.
 
   **Add from checklist** adds several requirements to a project at once (with a count, e.g. 12 lift licences numbered Lift 1 … Lift 12), as "Not obtained" until filled in.
 - **Status is worked out, not typed:**
@@ -197,6 +201,11 @@ Rights are feature-level. On **Roles & permissions** each role ticks any of abou
 - On **Users**, any person can be given **extra rights** on top of their role.
 - The server enforces every right; the menu and buttons follow it.
 - Someone who manages users or roles can never hand out rights they do not hold, or change administrators.
+- **Administrator protection:** only a user whose role is an Administrator role can edit or delete that role, or edit, delete or unlock a user who has it. Others with the Users or Roles right see *Administrators only* on those rows, cannot pick the Administrator role for anyone, and the server refuses such changes (403) with a clear message.
+- **Administrator roles:** only an administrator can create, edit, delete or clear the Administrator tick of an administrator role. The **only** administrator role can never be deleted or have its tick cleared (the tick is locked and Delete is greyed out), and no role can lose the tick if its users are the only active administrators.
+- **At least one active administrator** must always remain: the last active administrator cannot be deactivated, deleted or moved to a non-administrator role (by anyone).
+- **Administrator-only rights:** *System & data*, *AI assistant settings* and *Alert control centre* can be given or taken away only by an administrator – on roles (page and bulk upload), as extra rights, or by choosing a role that has them for a user.
+- **Removing rights from one user:** on *Users → Edit → Extra / removed rights*, untick a right tagged *role* to take it away from that person only (tagged *removed*; rights that need it go too, e.g. removing *View footfall* also removes *Enter / edit footfall*). Tick it again to give it back. The list shows *−N removed*.
 - Roles from older versions are converted automatically.
 
 ## Data entry aids
@@ -385,6 +394,7 @@ Catch-up of historic data (e.g. 1 April to yesterday) from projects that kept it
 | Compliance requirements | Category + Requirement (issuing authority, Rules / Act, validity) – legal compliance |
 | Manpower allocation | Project code + Service + Post (planned MP) |
 | Equipment allocation | Project code + Category + Equipment (total nos) |
+| Roles | Role name (description, administrator, backdate days, one Yes / No column per right) |
 | Users | Username (role, projects, password) |
 | PPM schedules | Project code + Asset name + Frequency + Title (asset name = equipment + unit number, e.g. `DG #1`, made from the equipment allocation) |
 
@@ -392,6 +402,9 @@ Catch-up of historic data (e.g. 1 April to yesterday) from projects that kept it
 - The **Bulk upload** right alone covers every master sheet: segments, projects, manpower and equipment masters, companies, compliance requirements and both allocations.
 - **Users** also needs the **Users** right; **PPM schedules** also needs the PPM schedules right. The workbook you download only has the sheets you may use.
 - Anyone with the **Users** right (with or without Bulk upload) can **bulk upload users**: *Administration → Users → Bulk upload users* opens the same page limited to the Users sheet (other sheets in an uploaded file are ignored). The usual rules apply: only your projects, and no role with rights you do not have.
+- **Roles** needs the **Roles & permissions** right. Anyone with that right (with or without Bulk upload) can **bulk upload roles**: *Administration → Roles & permissions → Bulk upload roles* opens the page limited to the Roles sheet. In the masters workbook the Roles sheet comes before Users, so a new role can be given to new users in the same file.
+  - One row per new role: Role, Description, Administrator (Yes = every right; the right columns are then ignored), Backdate days (a number, `Unlimited`, or blank = 3), then one Yes / No column per right, headed with the right's name as on the Roles page.
+  - Same rules as the Roles page: rights a right needs are added (e.g. *Enter / edit footfall* also gives *View footfall*; the preview lists them), you cannot give rights you do not hold, and only an administrator can create an Administrator role. Existing role names are refused – change existing roles on the Roles page.
 
 **Getting the workbook:**
 - **Blank template** for new entries. **Export current data** gives the same workbook pre-filled with what exists – a reference / backup copy (uploading it back is refused row by row, since every row already exists).

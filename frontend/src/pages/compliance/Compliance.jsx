@@ -1,16 +1,23 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { CheckSquare, ChevronDown, Download, FileCheck2, FileDown, FileSpreadsheet, Hourglass, Paperclip, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react'
+import { CheckSquare, ChevronDown, Download, Eye, FileCheck2, FileDown, FileSpreadsheet, Hourglass, Paperclip, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react'
 import { Alert, Empty, ErrorBox, Field, Kpi, Modal, PageHeader, Spinner } from '../../components/ui'
-import { api, apiDownload, apiForm } from '../../lib/api'
+import { api, apiBlobUrl, apiDownload, apiForm } from '../../lib/api'
 import { useApp } from '../../lib/context'
 import { downloadCSV, fmtDate, fmtDateTime, todayISO, toISO, fromISO, addDays } from '../../lib/format'
 import { useFetch } from '../../lib/useFetch'
 
 export const STATE_TONE = { valid: 'pill-good', due: 'pill-warning', expired: 'pill-critical', applied: 'pill-accent', missing: 'pill-critical', na: '' }
 const FILTERS = [['', 'All'], ['attention', 'Needs attention'], ['expired', 'Expired'], ['due', 'Due for renewal'], ['applied', 'Renewal applied'],
-  ['missing', 'Not obtained'], ['valid', 'Valid'], ['na', 'Not applicable']]
+['missing', 'Not obtained'], ['valid', 'Valid'], ['na', 'Not applicable']]
 const VALIDITY = [['', 'Not set'], ['one_time', 'One time'], ['years', 'Years'], ['months', 'Months']]
+// same limits as the server (routes/compliance.py: DOC_TYPES, MAX_DOC_BYTES, MAX_DOCS)
+const DOC_ACCEPT = '.pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp'
+const DOC_EXT = /\.(pdf|docx?|xlsx?|jpe?g|png|webp)$/i
+const MAX_DOC_MB = 20
+const MAX_DOCS = 20
+/** PDFs and photos open in a browser tab; Word / Excel files can only be downloaded. */
+const canPreview = (d) => /^(application\/pdf|image\/)/.test(d.content_type || '')
 const LEVEL = { 1: 'Level 1 – Unit head', 2: 'Level 2 – Compliance team', 3: 'Level 3 – Segment head', 4: 'Level 4 – Business head' }
 const daysText = (n) => (n == null ? '' : n > 1 ? `${n} days left` : n === 1 ? '1 day left' : n === 0 ? 'expires today' : `expired ${-n} day${n === -1 ? '' : 's'} ago`)
 /** Expiry from the issue date and validity: issue + N years / months − 1 day. */
@@ -68,7 +75,7 @@ export default function Compliance() {
     ['Record ID', 'Project', 'Category', 'Particulars', 'Location', 'No.', 'Licence / Registration No.', 'Issuing authority', 'Rules / Act', 'Validity',
       'Issue date', 'Expiry date', 'Status', 'Applied on', 'Application ref.', 'Company', 'Remarks'],
     data.rows.map((r) => [r.id, r.mall.code, r.category, r.particulars, r.location, r.quantity ?? '', r.licence_no, r.authority, r.act, r.validity_label,
-      r.issue_date || '', r.expiry_date || '', r.state_label, r.applied_on || '', r.application_ref, r.company, r.remarks]))
+    r.issue_date || '', r.expiry_date || '', r.state_label, r.applied_on || '', r.application_ref, r.company, r.remarks]))
   const excel = () => {
     const m = mallName(f.mall_id)
     apiDownload('/compliance/matrix.xlsx', { mall_id: f.mall_id }, `Legal_Requirement_Matrix_${m ? m.code : 'All'}_${todayISO()}.xlsx`)
@@ -210,14 +217,20 @@ function ItemForm({ initial, opts, onClose, onSaved, notify }) {
   }))
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const [files, setFiles] = useState([])   // licence copy & documents, uploaded right after the record is saved
+  const haveDocs = initial.documents?.length || 0
   const set = (key) => (e) => setC({ ...c, [key]: e.target.value })
   const mall = opts.malls.find((m) => m.id === Number(c.mall_id))
   const cats = opts.categories.filter((x) => (x.is_active || x.id === Number(c.category_id)) && (!mall || mall.edit_categories.includes(x.id) || x.id === initial.category_id))
   const reqs = opts.requirements.filter((r) => r.category_id === Number(c.category_id) && (r.is_active || r.id === Number(c.requirement_id)))
   const pickReq = (e) => {
     const r = opts.requirements.find((x) => x.id === Number(e.target.value))
-    setC({ ...c, requirement_id: e.target.value, ...(r ? { particulars: r.name, authority: c.authority || r.authority, act: c.act || r.act,
-      validity: r.validity || c.validity, validity_n: r.validity_n ?? c.validity_n } : {}) })
+    setC({
+      ...c, requirement_id: e.target.value, ...(r ? {
+        particulars: r.name, authority: c.authority || r.authority, act: c.act || r.act,
+        validity: r.validity || c.validity, validity_n: r.validity_n ?? c.validity_n
+      } : {})
+    })
   }
   const suggested = expiryFrom(c.issue_date, c.validity, c.validity_n)
   const needsExpiry = ['obtained', 'applied'].includes(c.stage) && c.validity !== 'one_time'
@@ -228,8 +241,20 @@ function ItemForm({ initial, opts, onClose, onSaved, notify }) {
     setErr('')
     try {
       const body = { ...c, requirement_id: c.requirement_id || null, company_id: c.company_id || null }
-      const r = editing ? await api(`/compliance/items/${initial.id}`, { method: 'PUT', body }) : await api('/compliance/items', { method: 'POST', body })
-      notify(editing ? 'Record updated' : 'Record added')
+      let r = editing ? await api(`/compliance/items/${initial.id}`, { method: 'PUT', body }) : await api('/compliance/items', { method: 'POST', body })
+      const done = editing ? 'Record updated' : 'Record added'
+      if (files.length) {
+        const fd = new FormData()
+        files.forEach((f) => fd.append('files', f))
+        try {
+          r = (await apiForm(`/compliance/items/${r.id}/documents`, fd)).item || r
+          notify(`${done} · ${files.length} document${files.length > 1 ? 's' : ''} uploaded`)
+        } catch (ex) {
+          notify(`${done}, but the documents were not uploaded: ${ex.message} – upload them from the record`, 'error')
+        }
+      } else {
+        notify(done)
+      }
       onSaved(r)
     } catch (ex) {
       setErr(ex.message)
@@ -308,8 +333,62 @@ function ItemForm({ initial, opts, onClose, onSaved, notify }) {
           </Field>
           <p className="muted small">The status shown in the register is worked out from these: Valid, Due for renewal (within {opts.due_window} days), Expired, Renewal applied, Not obtained or Not applicable.</p>
         </fieldset>
+        <fieldset className="rn-docs">
+          <legend><Paperclip size={14} /> Licence copy &amp; documents</legend>
+          {editing && haveDocs > 0 && <p className="muted small">{haveDocs} document{haveDocs > 1 ? 's' : ''} already kept with this record (open the record to see or delete them).</p>}
+          <DocPicker files={files} setFiles={setFiles} existing={haveDocs} busy={busy} onError={setErr} />
+        </fieldset>
       </form>
     </Modal>
+  )
+}
+
+/** Files chosen in a form, uploaded after it is saved: list (with remove) + "Choose files". Same checks as the server.
+ *  `existing` = documents the record already keeps (counted against the 20-per-record limit). */
+function DocPicker({ files, setFiles, existing = 0, busy, onError }) {
+  const pick = (e) => {
+    const picked = [...(e.target.files || [])]
+    e.target.value = ''
+    const bad = []
+    const next = [...files]
+    for (const f of picked) {
+      if (!DOC_EXT.test(f.name)) bad.push(`${f.name}: only PDF, Word, Excel or image (JPEG / PNG / WEBP) files`)
+      else if (f.size > MAX_DOC_MB * 1048576) bad.push(`${f.name}: larger than ${MAX_DOC_MB} MB`)
+      else if (!next.some((x) => x.name === f.name && x.size === f.size)) next.push(f)
+    }
+    if (existing + next.length > MAX_DOCS) bad.push(`A record can have at most ${MAX_DOCS} documents${existing ? ` (it has ${existing})` : ''}`)
+    onError(bad.join(' · '))
+    setFiles(next.slice(0, Math.max(0, MAX_DOCS - existing)))
+  }
+  // a chosen file is still on this computer: open it straight in a new tab (nothing is uploaded)
+  const previewable = (f) => /^(application\/pdf|image\/)/.test(f.type || '') || /\.(pdf|jpe?g|png|webp)$/i.test(f.name)
+  const preview = (f) => {
+    const type = f.type || (/\.pdf$/i.test(f.name) ? 'application/pdf' : /\.png$/i.test(f.name) ? 'image/png' : /\.webp$/i.test(f.name) ? 'image/webp' : 'image/jpeg')
+    const url = URL.createObjectURL(f.type ? f : new Blob([f], { type }))
+    window.open(url, '_blank')
+    setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000)
+  }
+  return (
+    <>
+      {files.length > 0 && (
+        <ul className="rn-list">
+          {files.map((f, i) => (
+            <li key={`${f.name}-${f.size}`}>
+              {previewable(f) ? <button type="button" className="proj-link" onClick={() => preview(f)} title="Preview in a new tab">{f.name}</button> : <span>{f.name}</span>}
+              <span className="muted small"> · {f.size >= 1048576 ? `${(f.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(f.size / 1024))} KB`}</span>
+              {previewable(f) && <span className="rn-doc-actions"><button type="button" className="btn btn-sm" onClick={() => preview(f)}><Eye size={14} /> Preview</button></span>}
+              <button type="button" className="icon-btn rn-doc-del" aria-label={`Remove ${f.name}`} disabled={busy}
+                onClick={() => setFiles(files.filter((_, j) => j !== i))}><Trash2 size={14} /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <label className="btn btn-sm rn-upload" style={{ alignSelf: 'flex-start', width: 'fit-content' }}>
+        <Upload size={14} /> {files.length ? 'Add more files' : 'Choose files'}
+        <input type="file" multiple accept={DOC_ACCEPT} onChange={pick} hidden disabled={busy} />
+      </label>
+      <span className="muted small"> PDF, Word, Excel or photos · up to {MAX_DOC_MB} MB each · uploaded when you press Save</span>
+    </>
   )
 }
 
@@ -344,6 +423,20 @@ function ItemDetail({ id, onClose, onEdit, onChanged, notify }) {
     act(() => apiForm(`/compliance/items/${id}/documents`, fd))
   }
   const download = (d) => apiDownload(`/compliance/documents/${d.id}`, {}, d.name).catch((err) => notify(err.message, 'error'))
+  // PDF / photo in a new browser tab. The tab is opened at the click (so pop-up blockers allow it), then shown the file.
+  const preview = async (d) => {
+    const w = window.open('', '_blank')
+    try { w.document.title = d.name; w.document.body.style.font = '15px system-ui, sans-serif'; w.document.body.textContent = `Opening ${d.name}…` } catch { /* tab not reachable */ }
+    try {
+      const url = await apiBlobUrl(`/compliance/documents/${d.id}?inline=1`)
+      if (w && !w.closed) w.location.href = url
+      else window.open(url, '_blank')
+      setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000)
+    } catch (err) {
+      if (w && !w.closed) w.close()
+      notify(err.message, 'error')
+    }
+  }
 
   if (modal === 'renew' && it) return <RenewModal it={it} onClose={() => setModal(null)} onDone={() => { setModal(null); refresh() }} notify={notify} />
   if (modal === 'applied' && it) return <AppliedModal it={it} onClose={() => setModal(null)} onDone={() => { setModal(null); refresh() }} notify={notify} />
@@ -386,8 +479,13 @@ function ItemDetail({ id, onClose, onEdit, onChanged, notify }) {
               <ul className="rn-list">
                 {it.documents.map((d) => (
                   <li key={d.id}>
-                    <button type="button" className="proj-link" onClick={() => download(d)}>{d.name}</button>
+                    <button type="button" className="proj-link" onClick={() => (canPreview(d) ? preview(d) : download(d))}
+                      title={canPreview(d) ? 'Preview in a new tab' : 'Download'}>{d.name}</button>
                     <span className="muted small"> · {d.size >= 1048576 ? `${(d.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(d.size / 1024))} KB`} · {d.uploaded_by} · {fmtDateTime(d.uploaded_at)}{d.note ? ` · ${d.note}` : ''}</span>
+                    <span className="rn-doc-actions">
+                      {canPreview(d) && <button type="button" className="btn btn-sm" onClick={() => preview(d)}><Eye size={14} /> Preview</button>}
+                      <button type="button" className="btn btn-sm" onClick={() => download(d)}><Download size={14} /> Download</button>
+                    </span>
                     {edit && <button type="button" className="icon-btn rn-doc-del" aria-label={`Delete ${d.name}`} disabled={busy}
                       onClick={() => window.confirm(`Delete ${d.name}?`) && act(() => api(`/compliance/documents/${d.id}`, { method: 'DELETE' }))}><Trash2 size={14} /></button>}
                   </li>
@@ -445,15 +543,31 @@ function RenewModal({ it, onClose, onDone, notify }) {
   const [r, setR] = useState({ licence_no: it.licence_no, issue_date: todayISO(), expiry_date: '', note: '' })
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
+  const [files, setFiles] = useState([])   // the new licence copy: replaces the record's current documents
+  const current = it.documents?.length || 0
   const suggested = expiryFrom(r.issue_date, it.validity, it.validity_n)
   useEffect(() => { if (suggested && !r.expiry_date) setR((x) => ({ ...x, expiry_date: suggested })) }, [suggested]) // eslint-disable-line react-hooks/exhaustive-deps
   const set = (k) => (e) => setR({ ...r, [k]: e.target.value })
   const save = async (e) => {
     e.preventDefault()
+    if (files.length && current && !window.confirm(`The ${current} document${current > 1 ? 's' : ''} now on this record will be deleted permanently and replaced by the ${files.length} new one${files.length > 1 ? 's' : ''}. Continue?`)) return
     setBusy(true)
     setErr('')
     try {
-      notify((await api(`/compliance/items/${it.id}/renew`, { method: 'POST', body: r })).message)
+      const msg = (await api(`/compliance/items/${it.id}/renew`, { method: 'POST', body: r })).message
+      if (files.length) {
+        const fd = new FormData()
+        files.forEach((f) => fd.append('files', f))
+        fd.append('replace', '1')
+        try {
+          const up = await apiForm(`/compliance/items/${it.id}/documents`, fd)
+          notify(`${msg} · ${files.length} document${files.length > 1 ? 's' : ''} uploaded${up.replaced ? `, ${up.replaced} earlier deleted` : ''}`)
+        } catch (ex) {
+          notify(`${msg}, but the new documents were not uploaded (the earlier ones are kept): ${ex.message} – upload them from the record`, 'error')
+        }
+      } else {
+        notify(msg)
+      }
       onDone()
     } catch (ex) {
       setErr(ex.message)
@@ -466,7 +580,7 @@ function RenewModal({ it, onClose, onDone, notify }) {
       footer={<><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn btn-primary" form="renew-form" disabled={busy}>Save</button></>}>
       <form id="renew-form" className="form-stack" onSubmit={save}>
         {err && <Alert type="error">{err}</Alert>}
-        {it.expiry_date && <p className="muted small">The current licence (expiry {fmtDate(it.expiry_date)}) is kept under “Earlier licences”; reminders restart for the new expiry date. Upload the new licence copy afterwards.</p>}
+        {it.expiry_date && <p className="muted small">The current licence (expiry {fmtDate(it.expiry_date)}) is kept under “Earlier licences”; reminders restart for the new expiry date.</p>}
         <div className="grid-2">
           <Field label="Licence / registration no."><input value={r.licence_no} onChange={set('licence_no')} /></Field>
           <Field label="Issue date"><input type="date" value={r.issue_date} onChange={set('issue_date')} /></Field>
@@ -475,6 +589,13 @@ function RenewModal({ it, onClose, onDone, notify }) {
           </Field>
           <Field label="Note"><input value={r.note} onChange={set('note')} placeholder="optional" /></Field>
         </div>
+        <fieldset className="rn-docs">
+          <legend><Paperclip size={14} /> New licence copy &amp; documents</legend>
+          {current > 0 && (files.length
+            ? <Alert type="warning">These replace the {current} document{current > 1 ? 's' : ''} now on the record ({it.documents.map((d) => d.name).join(', ')}) – those will be deleted permanently.</Alert>
+            : <p className="muted small">The record has {current} document{current > 1 ? 's' : ''}. Attach the new licence copy here and they are replaced by it; attach nothing and they stay.</p>)}
+          <DocPicker files={files} setFiles={setFiles} busy={busy} onError={setErr} />
+        </fieldset>
       </form>
     </Modal>
   )
@@ -538,8 +659,12 @@ function ChecklistModal({ opts, mallId, onClose, onDone }) {
     setBusy(true)
     setErr('')
     try {
-      const r = await api('/compliance/items/from-checklist', { method: 'POST', body: { mall_id: mid, company_id: company || null,
-        items: Object.entries(pick).map(([id, x]) => ({ requirement_id: Number(id), count: Number(x.count) || 1, location: x.location })) } })
+      const r = await api('/compliance/items/from-checklist', {
+        method: 'POST', body: {
+          mall_id: mid, company_id: company || null,
+          items: Object.entries(pick).map(([id, x]) => ({ requirement_id: Number(id), count: Number(x.count) || 1, location: x.location }))
+        }
+      })
       onDone(r.message)
     } catch (e) {
       setErr(e.message)

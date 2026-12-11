@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from ..audit import audit, diff
 from ..auth import perm_required
 from ..db import db_session
-from ..models import (PERMISSION_GROUPS, PERMISSION_LABELS, PERMISSIONS, SEGMENTS, expand_perms, join_perms, EquipmentCategory, EquipmentEntry, EquipmentItem,
+from ..models import (ADMIN_ONLY_PERMS, PERMISSION_GROUPS, PERMISSION_LABELS, PERMISSIONS, SEGMENTS, expand_perms, join_perms, EquipmentCategory, EquipmentEntry, EquipmentItem,
                       EquipmentReport, FootfallReport, Mall, MallEquipment, MallPost,
                       ManpowerEntry, ManpowerReport, Role, Segment, ServiceCategory, ServicePost, User, AuditLog,
                       MaintenanceTask)
@@ -448,9 +448,9 @@ def mall_config_copy(mall_id):
 @perm_required("roles.manage", "users.manage")
 def permissions_catalogue():
     mine = g.user.perm_set
-    return jsonify({"groups": [{"name": name, "items": [{"key": k, "label": label, "mine": k in mine} for k, label in items]}
+    return jsonify({"groups": [{"name": name, "items": [{"key": k, "label": label, "mine": k in mine, "admin_only": k in ADMIN_ONLY_PERMS} for k, label in items]}
                                for name, items in PERMISSION_GROUPS],
-                    "is_admin": g.user.is_admin})
+                    "is_admin": g.user.is_admin, "admin_only": list(ADMIN_ONLY_PERMS), "min_admins": MIN_ADMINS})
 
 
 def _clean_perms(values):
@@ -473,10 +473,48 @@ def _guard_grant(perms, is_admin=False):
         raise ApiError("You cannot give rights you do not have yourself: " + ", ".join(missing[:4]), 403)
 
 
+MIN_ADMINS = 1  # active users with an administrator role that must always remain
+
+
+def _guard_admin_only(before, after):
+    """System & data, AI assistant settings and Alert control centre: only administrators give or remove them."""
+    if g.user.is_admin:
+        return
+    changed = (set(before) ^ set(after)) & set(ADMIN_ONLY_PERMS)
+    if changed:
+        raise ApiError("Only an administrator can give or take away: "
+                       + ", ".join(PERMISSION_LABELS[k] for k in ADMIN_ONLY_PERMS if k in changed), 403)
+
+
+def _active_admins(exclude_user=None, exclude_role=None):
+    """Number of active users with an administrator role (optionally not counting one user / one role)."""
+    q = select(func.count(User.id)).join(Role, User.role_id == Role.id).where(Role.is_admin, User.is_active)
+    if exclude_user is not None:
+        q = q.where(User.id != exclude_user)
+    if exclude_role is not None:
+        q = q.where(Role.id != exclude_role)
+    with db_session.no_autoflush:
+        return db_session.scalar(q) or 0
+
+
+def _keep_admins(remaining, what):
+    if remaining < MIN_ADMINS:
+        raise ApiError(f"{what} - at least one active administrator must always remain. "
+                       "Give another user an administrator role first.")
+
+
+def _admin_roles():
+    with db_session.no_autoflush:
+        return db_session.scalar(select(func.count(Role.id)).where(Role.is_admin)) or 0
+
+
 def _guard_target(user):
     """Only administrators may change administrators or people with rights the editor lacks; nobody may
     change a user who has malls outside their own."""
     me = g.user
+    if not me.is_admin and user.is_admin:
+        raise ApiError(f"{user.display_name} has the Administrator role - only an administrator can edit, "
+                       "delete or unlock them", 403)
     if user.id != me.id and not _within_my_malls(user):
         raise ApiError(f"{user.display_name} has projects that are not yours, so you cannot change them", 403)
     if me.is_admin or user.id == me.id:
@@ -502,6 +540,7 @@ def _apply_role(role, data):
     role.description = clean_str(data.get("description"), 255)
     is_admin = bool(data.get("is_admin"))
     perms = _clean_perms(data.get("perms"))
+    _guard_admin_only(role.perm_set if role.id else set(), set(PERMISSIONS) if is_admin else perms)
     _guard_grant(perms, is_admin)
     role.is_admin = is_admin
     role.perms = join_perms(PERMISSIONS if is_admin else perms)
@@ -513,6 +552,8 @@ def _guard_role(role):
     me = g.user
     if me.is_admin:
         return
+    if role.is_admin:
+        raise ApiError(f"Only an administrator can edit or delete the administrator role '{role.name}'", 403)
     if role.is_admin or not role.perm_set <= me.perm_set:
         raise ApiError("Only an administrator can change this role (it has rights you do not have)", 403)
 
@@ -534,6 +575,11 @@ def role_update(role_id):
     role = _get(Role, role_id, "Role")
     _guard_role(role)
     data = json_body()
+    if role.is_admin and not data.get("is_admin"):
+        if _admin_roles() <= 1:
+            raise ApiError(f"'{role.name}' is the only administrator role, so it cannot be deactivated")
+        if any(u.is_active for u in role.users):
+            _keep_admins(_active_admins(exclude_role=role.id), f"Cannot clear the Administrator tick on '{role.name}': its users are the only active administrators")
     if role.id == g.user.role_id and role.is_admin and not data.get("is_admin"):
         raise ApiError("You cannot remove administrator rights from your own role")
     before = _role_snapshot(role)
@@ -549,6 +595,8 @@ def role_update(role_id):
 def role_delete(role_id):
     role = _get(Role, role_id, "Role")
     _guard_role(role)
+    if role.is_admin and _admin_roles() <= 1:
+        raise ApiError(f"'{role.name}' is the only administrator role, so it cannot be deleted")
     if role.users:
         raise ApiError("This role is assigned to users. Reassign them first.")
     audit("role_deleted", f"Deleted role '{role.name}'", entity="role", entity_id=role.id)
@@ -567,6 +615,7 @@ def users_list():
 
 
 def _apply_user(user, data, creating):
+    rights_before = set() if creating else set(user.perm_set)
     user.username = _required(data, "username", "Username", 64).lower()
     user.full_name = clean_str(data.get("full_name"), 128)
     user.email = clean_email(data.get("email"))
@@ -575,6 +624,9 @@ def _apply_user(user, data, creating):
     role = _get(Role, to_int(data.get("role_id"), "role_id", minimum=1), "Role")
     if user.id == g.user.id and g.user.is_admin and not role.is_admin:
         raise ApiError("You cannot remove administrator rights from your own account")
+    if not creating and user.is_admin and user.is_active and not (role.is_admin and data.get("is_active", True)):
+        _keep_admins(_active_admins(exclude_user=user.id),
+                     f"Cannot {'deactivate' if role.is_admin else 'move'} {user.display_name}: they are the only active administrator")
     if role.id != user.role_id:
         _guard_grant(role.perm_set, role.is_admin)
     user.role = role
@@ -583,6 +635,18 @@ def _apply_user(user, data, creating):
         if extra != user.extra_perm_set:
             _guard_grant(extra)
         user.extra_perms = join_perms(extra)
+    if role.is_admin:
+        user.removed_perms = ""
+    else:
+        if "removed_perms" in data:
+            removed = {str(k) for k in (data.get("removed_perms") or [])}
+            unknown = removed - set(PERMISSION_LABELS)
+            if unknown:
+                raise ApiError("Unknown right(s): " + ", ".join(sorted(unknown)[:5]))
+        else:
+            removed = user.removed_perm_set
+        user.removed_perms = join_perms(removed & role.perm_set)  # only rights of the role can be taken away
+    _guard_admin_only(rights_before, set(PERMISSIONS) if role.is_admin else user.perm_set)
     active = bool(data.get("is_active", True))
     if user.id == g.user.id and not active:
         raise ApiError("You cannot deactivate your own account")
@@ -612,7 +676,8 @@ def _user_snapshot(u):
     return {"username": u.username, "full_name": u.full_name, "email": u.email,
             "role": u.role.name if u.role else None, "is_active": u.is_active,
             "malls": sorted(m.name for m in u.malls),
-            "extra_rights": ", ".join(PERMISSION_LABELS[k] for k in PERMISSIONS if k in u.extra_perm_set)}
+            "extra_rights": ", ".join(PERMISSION_LABELS[k] for k in PERMISSIONS if k in u.extra_perm_set),
+            "removed_rights": ", ".join(PERMISSION_LABELS[k] for k in PERMISSIONS if k in u.removed_perm_set)}
 
 
 @bp.post("/users")
@@ -649,6 +714,8 @@ def user_delete(user_id):
     if user.id == g.user.id:
         raise ApiError("You cannot delete your own account")
     _guard_target(user)
+    if user.is_admin and user.is_active:
+        _keep_admins(_active_admins(exclude_user=user.id), f"Cannot delete {user.display_name}: they are the only active administrator")
     audit("user_deleted", f"Deleted user '{user.username}'", entity="user", entity_id=user.id)
     db_session.delete(user)
     db_session.commit()

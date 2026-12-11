@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronDown, Sparkles, UploadCloud } from 'lucide-react'
+import { ChevronDown, Lock, Sparkles, UploadCloud } from 'lucide-react'
 import RightsPicker, { expandRights } from '../../components/RightsPicker'
 import { Alert, ErrorBox, Field, Modal, PageHeader, Spinner } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -20,6 +20,9 @@ export default function Users() {
   const [q, setQ] = useState('')
   const set = (k, v) => setEdit((e) => ({ ...e, [k]: v }))
   const editRole = roles?.find((r) => r.id === Number(edit?.role_id))
+  // roles with System & data / AI assistant settings / Alert control centre: only administrators give them
+  const adminOnly = useMemo(() => new Set(catalogue?.admin_only || []), [catalogue])
+  const lockedRole = (r) => r.perms?.some((k) => adminOnly.has(k))
 
   const filtered = useMemo(() => (data || []).filter((u) =>
     `${u.username} ${u.full_name} ${u.role_name} ${u.mall_names.join(' ')}`.toLowerCase().includes(q.toLowerCase())), [data, q])
@@ -28,8 +31,12 @@ export default function Users() {
     e.preventDefault()
     try {
       const roleRights = new Set(editRole?.perms || [])
-      const body = { ...edit, role_id: Number(edit.role_id), extra_perms: [...(edit.extra || [])].filter((k) => !roleRights.has(k)) }
+      const body = {
+        ...edit, role_id: Number(edit.role_id), extra_perms: [...(edit.extra || [])].filter((k) => !roleRights.has(k)),
+        removed_perms: editRole?.is_admin ? [] : [...(edit.removed || [])].filter((k) => roleRights.has(k))
+      }
       delete body.extra
+      delete body.removed
       if (edit.id) await api(`/admin/users/${edit.id}`, { method: 'PUT', body })
       else await api('/admin/users', { method: 'POST', body })
       notify('User saved')
@@ -66,7 +73,7 @@ export default function Users() {
       <PageHeader eyebrow="Administration" title="Users" subtitle="Logins, roles and project assignment">
         <input type="search" placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search users" />
         <Link className="btn" to="/admin/bulk-upload?only=users" title="Create or update many users from one Excel file"><UploadCloud size={15} /> Bulk upload users</Link>
-        <button className="btn btn-primary" onClick={() => { setShowRights(false); setEdit({ username: '', full_name: '', email: '', reminder_digest: false, password: '', role_id: roles?.[0]?.id || '', mall_ids: [], is_active: true, must_change_password: true, extra: new Set() }) }}>+ Add user</button>
+        <button className="btn btn-primary" onClick={() => { setShowRights(false); setEdit({ username: '', full_name: '', email: '', reminder_digest: false, password: '', role_id: (roles || []).find((r) => isAdmin || !(r.is_admin || lockedRole(r)))?.id || '', mall_ids: [], is_active: true, must_change_password: true, extra: new Set(), removed: new Set() }) }}>+ Add user</button>
       </PageHeader>
       <ErrorBox error={error} onRetry={reload} />
       {data && (() => {
@@ -91,7 +98,7 @@ export default function Users() {
                   <td>{u.email
                     ? <>{u.email}{u.reminder_digest && <div className="muted small">Reminders: one email a day</div>}</>
                     : <span className="pill pill-warning" title="No compliance reminder or report emails">No email</span>}</td>
-                  <td>{u.role_name}{u.extra_perms?.length > 0 && <span className="pill pill-accent small" title={u.extra_perms.join(', ')}><Sparkles size={11} aria-hidden /> +{u.extra_perms.length} extra</span>}</td>
+                  <td>{u.role_name}{u.extra_perms?.length > 0 && <span className="pill pill-accent small" title={u.extra_perms.join(', ')}><Sparkles size={11} aria-hidden /> +{u.extra_perms.length} extra</span>}{u.removed_perms?.length > 0 && <span className="pill pill-warning small" title={'Taken away from this user: ' + u.removed_perms.join(', ')}>−{u.removed_perms.length} removed</span>}</td>
                   <td>{u.mall_names.join(', ') || <span className="text-critical">None</span>}</td>
                   <td>
                     {u.is_active ? <span className="pill pill-good">Active</span> : <span className="pill">Disabled</span>}
@@ -100,9 +107,13 @@ export default function Users() {
                   </td>
                   <td className="small">{fmtDateTime(u.last_login)}</td>
                   <td className="actions">
-                    {u.is_locked && <button className="btn btn-sm" onClick={() => unlock(u)}>Unlock</button>}
-                    <button className="btn btn-sm" onClick={() => { setShowRights((u.extra_perms || []).length > 0); setEdit({ ...u, password: '', must_change_password: true, extra: new Set(u.extra_perms || []) }) }}>Edit</button>
-                    {u.id !== me.id && <button className="btn btn-sm btn-danger-ghost" onClick={() => remove(u)}>Delete</button>}
+                    {!isAdmin && u.is_admin ? (
+                      <span className="pill" title="Only an administrator can edit, delete or unlock a user with the Administrator role"><Lock size={11} aria-hidden /> Administrators only</span>
+                    ) : <>
+                      {u.is_locked && <button className="btn btn-sm" onClick={() => unlock(u)}>Unlock</button>}
+                      <button className="btn btn-sm" onClick={() => { setShowRights((u.extra_perms || []).length + (u.removed_perms || []).length > 0); setEdit({ ...u, original_role_id: u.role_id, password: '', must_change_password: true, extra: new Set(u.extra_perms || []), removed: new Set(u.removed_perms || []) }) }}>Edit</button>
+                      {u.id !== me.id && <button className="btn btn-sm btn-danger-ghost" onClick={() => remove(u)}>Delete</button>}
+                    </>}
                   </td>
                 </tr>
               ))}
@@ -130,7 +141,7 @@ export default function Users() {
             </Field>
             <Field label="Role">
               <select value={edit.role_id} onChange={(e) => set('role_id', e.target.value)} required>
-                {(roles || []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                {(roles || []).map((r) => <option key={r.id} value={r.id} disabled={!isAdmin && (r.is_admin || (lockedRole(r) && r.id !== edit.original_role_id))}>{r.name}{!isAdmin && (r.is_admin || (lockedRole(r) && r.id !== edit.original_role_id)) ? ' (administrators only)' : ''}</option>)}
               </select>
             </Field>
             <div className="field-check check-stack">
@@ -152,15 +163,16 @@ export default function Users() {
             {catalogue && !editRole?.is_admin && (
               <div className="span-2 extra-rights">
                 <button type="button" className="extra-rights-toggle" onClick={() => setShowRights((s) => !s)} aria-expanded={showRights}>
-                  <Sparkles size={15} aria-hidden /> Extra rights for this user
-                  <span className="muted small">{(edit.extra?.size || 0) ? `${edit.extra.size} extra` : 'none – only the rights of the role'}</span>
+                  <Sparkles size={15} aria-hidden /> Extra / removed rights for this user
+                  <span className="muted small">{[(edit.extra?.size || 0) && `${edit.extra.size} extra`, ([...(edit.removed || [])].filter((k) => expandRights(editRole?.perms || []).has(k)).length || 0) && `${[...edit.removed].filter((k) => expandRights(editRole?.perms || []).has(k)).length} removed`].filter(Boolean).join(' · ') || 'none – only the rights of the role'}</span>
                   <ChevronDown size={15} className={`chev ${showRights ? 'open' : ''}`} aria-hidden />
                 </button>
                 {showRights && (
                   <>
-                    <p className="muted small">Ticked and locked = comes from the role <strong>{editRole?.name}</strong>. Tick more to give only this person extra features.</p>
+                    <p className="muted small">Tagged <strong>role</strong> = comes from the role <strong>{editRole?.name}</strong>; untick one to take it away from this person only (tagged <strong>removed</strong>). Tick more to give only this person extra features.</p>
                     <RightsPicker catalogue={catalogue} value={edit.extra || new Set()} onChange={(v) => set('extra', v)}
-                      fixed={expandRights(editRole?.perms || [])} mine={mine} />
+                      fixed={expandRights(editRole?.perms || [])} mine={mine}
+                      removed={edit.removed || new Set()} onRemovedChange={(v) => set('removed', v)} />
                   </>
                 )}
               </div>

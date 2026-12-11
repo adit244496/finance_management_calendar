@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Lock, UploadCloud } from 'lucide-react'
 import RightsPicker from '../../components/RightsPicker'
 import { Alert, ErrorBox, Field, Modal, PageHeader, Spinner } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -13,6 +15,9 @@ export default function Roles() {
   const { data: catalogue } = useFetch('/admin/permissions')
   const [edit, setEdit] = useState(null)
   const set = (k, v) => setEdit((e) => ({ ...e, [k]: v }))
+  const adminRoles = (data || []).filter((r) => r.is_admin).length
+  const wasAdmin = !!(edit?.id && (data || []).find((r) => r.id === edit.id)?.is_admin)
+  const onlyAdminRole = wasAdmin && adminRoles <= 1
   const mine = useMemo(() => (isAdmin ? null : new Set(user?.permissions?.perms || [])), [isAdmin, user])
   const label = useMemo(() => Object.fromEntries((catalogue?.groups || []).flatMap((g) => g.items.map((i) => [i.key, i.label]))), [catalogue])
 
@@ -44,6 +49,7 @@ export default function Roles() {
   return (
     <>
       <PageHeader eyebrow="Administration" title="Roles & permissions" subtitle="Choose exactly which features each role can use">
+        <Link className="btn" to="/admin/bulk-upload?only=roles" title="Create many roles from one Excel file"><UploadCloud size={15} /> Bulk upload roles</Link>
         <button className="btn btn-primary" onClick={() => setEdit(blank())}>+ Add role</button>
       </PageHeader>
       <ErrorBox error={error} onRetry={reload} />
@@ -77,8 +83,14 @@ export default function Roles() {
                     <td>{r.is_admin || r.backdate_days == null ? 'Unlimited' : `${r.backdate_days} day(s)`}</td>
                     <td className="num">{r.user_count}</td>
                     <td className="actions">
-                      <button className="btn btn-sm" onClick={() => setEdit({ ...r, perms: new Set(r.perms), backdate_days: r.backdate_days ?? '' })}>Edit</button>
-                      <button className="btn btn-sm btn-danger-ghost" disabled={r.user_count > 0} onClick={() => remove(r)}>Delete</button>
+                      {!isAdmin && r.is_admin ? (
+                        <span className="pill" title="Only an administrator can edit or delete the Administrator role"><Lock size={11} aria-hidden /> Administrators only</span>
+                      ) : <>
+                        <button className="btn btn-sm" onClick={() => setEdit({ ...r, perms: new Set(r.perms), backdate_days: r.backdate_days ?? '' })}>Edit</button>
+                        {r.is_admin && adminRoles <= 1
+                          ? <button className="btn btn-sm btn-danger-ghost" disabled title="The only administrator role cannot be deleted">Delete</button>
+                          : <button className="btn btn-sm btn-danger-ghost" disabled={r.user_count > 0} title={r.user_count > 0 ? 'Assigned to users – reassign them first' : undefined} onClick={() => remove(r)}>Delete</button>}
+                      </>}
                     </td>
                   </tr>
                 )
@@ -99,14 +111,14 @@ export default function Roles() {
               <Field label="Description" className="span-2"><input value={edit.description} onChange={(e) => set('description', e.target.value)} /></Field>
             </div>
             <label className="check">
-              <input type="checkbox" checked={edit.is_admin} disabled={!isAdmin} onChange={(e) => set('is_admin', e.target.checked)} />
-              <span><strong>Administrator</strong> – every feature, on the projects assigned to each user{!isAdmin && <span className="muted small"> (only administrators can give this)</span>}</span>
+              <input type="checkbox" checked={edit.is_admin} disabled={!isAdmin || onlyAdminRole} onChange={(e) => set('is_admin', e.target.checked)} />
+              <span><strong>Administrator</strong> – every feature, on the projects assigned to each user{!isAdmin && <span className="muted small"> (only administrators can give this)</span>}{isAdmin && onlyAdminRole && <span className="muted small"> (always on – this is the only administrator role, so it cannot be deactivated or deleted)</span>}</span>
             </label>
             {edit.is_admin
               ? <Alert type="info">Administrators can use every feature below – on the projects assigned to them on the Users page.</Alert>
               : (
                 <>
-                  {!isAdmin && <Alert type="info">You can only give rights you have yourself; others are locked.</Alert>}
+                  {!isAdmin && <Alert type="info">You can only give rights you have yourself; others are locked. System &amp; data, AI assistant settings and Alert control centre can be given or taken away only by an administrator.</Alert>}
                   <RightsPicker catalogue={catalogue} value={edit.perms} onChange={(v) => set('perms', v)} mine={mine} />
                   <div className="muted small">Selected: {[...edit.perms].map((k) => label[k]).filter(Boolean).join(' · ') || 'nothing yet'}</div>
                 </>

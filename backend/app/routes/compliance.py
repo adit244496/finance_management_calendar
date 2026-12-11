@@ -1074,11 +1074,16 @@ def document_upload(iid):
     files = [f for f in request.files.getlist("files") if f and f.filename]
     if not files:
         raise ApiError("Choose one or more files")
-    if len(it.documents) + len(files) > MAX_DOCS:
+    # replace=1 (renewal with the new licence copy): the record's current documents are deleted for good once the
+    # new ones are stored - never before, so a failed upload leaves the old documents in place
+    replace = request.form.get("replace") == "1"
+    old = list(it.documents) if replace else []
+    if (0 if replace else len(it.documents)) + len(files) > MAX_DOCS:
         raise ApiError(f"A record can have at most {MAX_DOCS} documents")
     note = clean_str(request.form.get("note"), 255)
     folder = _doc_dir() / str(it.id)
     saved = []
+    old_paths = [_doc_path(d) for d in old]
     try:
         for f in files:
             data = f.read(MAX_DOC_BYTES + 1)
@@ -1093,7 +1098,11 @@ def document_upload(iid):
             saved.append(folder / name)
             it.documents.append(ComplianceDocument(stored_name=name, original_name=clean_str(f.filename, 255), content_type=ctype,
                                                    size=len(data), note=note, uploaded_by_name=g.user.display_name))
-        audit("compliance_documents_added", f"{it.particulars} ({it.mall.code}): {len(files)} document(s) added",
+        for d in old:
+            it.documents.remove(d)
+        audit("compliance_documents_replaced" if old else "compliance_documents_added",
+              f"{it.particulars} ({it.mall.code}): {len(files)} document(s) added"
+              + (f", {len(old)} earlier document(s) deleted ({', '.join(d.original_name for d in old)[:400]})" if old else ""),
               entity="compliance_item", entity_id=it.id)
         db_session.commit()
     except Exception:
@@ -1101,7 +1110,10 @@ def document_upload(iid):
         for f in saved:
             f.unlink(missing_ok=True)
         raise
-    return jsonify({"message": f"{len(files)} document(s) uploaded", "item": _detail(it)})
+    for p in old_paths:
+        _remove_file(p)
+    return jsonify({"message": f"{len(files)} document(s) uploaded" + (f", {len(old)} earlier document(s) deleted" if old else ""),
+                    "replaced": len(old), "item": _detail(it)})
 
 
 def _document(did):

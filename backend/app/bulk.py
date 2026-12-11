@@ -3,10 +3,11 @@
 One workbook, one sheet per master, processed in dependency order inside a single transaction:
 
     Segments -> Projects -> Manpower master -> Equipment master -> Companies -> Compliance requirements
-    -> Manpower allocation -> Equipment allocation -> Users -> Assets -> PPM schedules
+    -> Manpower allocation -> Equipment allocation -> Roles -> Users -> Assets -> PPM schedules
 
 Rights: the 'Bulk upload' right covers every master sheet; Users also needs 'Users' (and people with only the
-'Users' right can bulk upload the Users sheet on its own); PPM schedules also needs the PPM schedules right.
+'Users' right can bulk upload the Users sheet on its own); Roles needs 'Roles & permissions' (also on its own);
+PPM schedules also needs the PPM schedules right.
 
 Rows are matched on a natural key (project code, service + post, username, project + asset name …). Bulk upload only
 adds: a row that matches existing data is an error (change existing entries on their pages). New items may be added
@@ -32,9 +33,10 @@ from sqlalchemy import func, select
 from .db import db_session
 from .segments import default_segment, segment_names, segment_rank
 from .assets import ensure_assets
-from .models import (FREQ_LABELS, FREQUENCIES, Asset, Company, ComplianceCategory, ComplianceRequirement, EquipmentCategory,
-                     EquipmentItem, Mall, MallEquipment, MallPost, PPMSchedule, Role, Segment, ServiceCategory, ServicePost,
-                     User, segment_has_footfall)
+from .models import (ADMIN_ONLY_PERMS, FREQ_LABELS, FREQUENCIES, IMPLIES, PERMISSION_GROUPS, PERMISSION_LABELS, PERMISSIONS, Asset, Company,
+                     ComplianceCategory, ComplianceRequirement, EquipmentCategory, EquipmentItem, Mall, MallEquipment, MallPost,
+                     PPMSchedule, Role, Segment, ServiceCategory, ServicePost, User, expand_perms, join_perms,
+                     segment_has_footfall)
 from .utils import ApiError, natural_key, validate_password
 from .clock import local_now
 
@@ -76,6 +78,19 @@ def _active(help_="Yes / No. Blank = Yes for new rows."):
 
 
 VALIDITY_LABELS = {"one_time": "One time", "years": "Years", "months": "Months"}
+ROLE_BACKDATE_DEFAULT = 3   # same as a new role on Roles & permissions
+
+
+def _right_cols():
+    """Roles sheet: one Yes / No column per right, headed with the right's name as on Roles & permissions."""
+    cols = []
+    for group, items in PERMISSION_GROUPS:
+        for key, label in items:
+            needs = [PERMISSION_LABELS[i] for i in IMPLIES.get(key, ())]
+            cols.append(Col(label, f"perm:{key}", kind="bool", width=15,
+                            help=f"{group}. Yes = the role has this right; blank / No = it has not."
+                                 + (f" Yes also gives: {', '.join(needs)}." if needs else "")))
+    return cols
 
 SHEETS = [
     Sheet("segments", "Segments", "Project segments (Malls, Business Parks, Residentials …) and whether they keep footfall & parking.",
@@ -144,6 +159,17 @@ SHEETS = [
         Col("Equipment", "item", True, width=30, maxlen=96),
         Col("Total Nos", "qty", kind="int", width=11, help="Installed quantity. Required for new allocations."),
         Col("Assigned", "assigned", kind="bool", width=10, help="Yes (default). Removing an allocation is not possible in bulk upload."),
+    ]),
+    Sheet("roles", "Roles", "Roles and the rights they give (Roles & permissions). New roles can be used on the Users sheet below.",
+          "Role", [
+        Col("Role", "name", True, width=22, maxlen=64, help="Name of a NEW role, e.g. Site engineer. Existing roles are refused."),
+        Col("Description", "description", width=28, maxlen=255),
+        Col("Administrator", "is_admin", kind="bool", width=13,
+            help="Yes = every right, on every page (only an administrator can create such a role). The right columns are then ignored. Blank = No."),
+        Col("Backdate days", "backdate", width=12, maxlen=16,
+            help=f"How many days back its users may enter / edit DSR entries: a number (0 = today only) or Unlimited. "
+                 f"Blank = {ROLE_BACKDATE_DEFAULT}."),
+        *_right_cols(),
     ]),
     Sheet("users", "Users", "User accounts, their role and the projects they can access.", "Username", [
         Col("Username", "username", True, width=18, maxlen=64, help="Lower-case login name, e.g. jsmith."),
@@ -537,6 +563,62 @@ def _p_requirements(ctx, v, res, seen):
     return key
 
 
+def _p_roles(ctx, v, res, seen):
+    """A new role with its rights - the rules of Roles & permissions: rights a right needs are added, only an
+    administrator can create an administrator role, nobody can give rights they do not hold."""
+    name = v["name"]
+    res.label = name
+    key = name.lower()
+    if (dup := seen.get(key)):
+        raise CellError(f"Role {name} appears twice (also row {dup})")
+    problems = []
+    if db_session.scalar(select(Role).where(_ilike_eq(Role.name, name))) is not None:
+        problems.append(f"Role {name} already exists – bulk upload only adds new roles (change it on Administration → Roles & permissions)")
+    is_admin = bool(v["is_admin"])
+    chosen = {k for k in PERMISSIONS if v.get(f"perm:{k}")}
+    perms = set(PERMISSIONS) if is_admin else expand_perms(chosen)
+    if is_admin and not ctx.user.is_admin:
+        problems.append("Only an administrator can create an administrator role")
+    elif not ctx.user.is_admin and perms & set(ADMIN_ONLY_PERMS):
+        problems.append("Only an administrator can give: "
+                        + ", ".join(PERMISSION_LABELS[k] for k in ADMIN_ONLY_PERMS if k in perms))
+    elif not ctx.user.is_admin:
+        missing = [PERMISSION_LABELS[k] for k in PERMISSIONS if k in perms - ctx.user.perm_set]
+        if missing:
+            problems.append("You cannot give rights you do not have yourself: " + ", ".join(missing[:4])
+                            + (f" and {len(missing) - 4} more" if len(missing) > 4 else ""))
+    raw = (v["backdate"] or "").strip().lower()
+    backdate = ROLE_BACKDATE_DEFAULT
+    if raw in ("unlimited", "no limit", "any", "none"):
+        backdate = None
+    elif raw:
+        try:
+            f = float(raw)
+            if not f.is_integer() or not 0 <= f <= 3650:
+                raise ValueError
+            backdate = int(f)
+        except ValueError:
+            problems.append(f"Backdate days must be a whole number of days (0 or more) or Unlimited (got '{v['backdate']}')")
+    if problems:
+        raise CellError(*problems)
+    role = Role(name=name, description=v["description"] or "", is_admin=is_admin, perms=join_perms(perms),
+                backdate_days=None if is_admin else backdate)
+    db_session.add(role)
+    if role.backdate_days is None:   # None ("unlimited") on a new row would get the column default (3): set it after the insert
+        db_session.flush()
+        role.backdate_days = None
+    res.action = "create"
+    if is_admin:
+        res.changes = ["Administrator – every right"]
+    else:
+        res.changes = [f"{len(perms)} right{'s' if len(perms) != 1 else ''}",
+                       "backdate: " + ("unlimited" if backdate is None else f"{backdate} day{'s' if backdate != 1 else ''}")]
+        added = [PERMISSION_LABELS[k] for k in PERMISSIONS if k in perms - chosen]
+        if added:
+            res.changes.append("also gives (needed): " + ", ".join(added))
+    return key
+
+
 def _split_codes(text):
     return [c.strip().upper() for c in re.split(r"[,;\n]+", text or "") if c.strip()]
 
@@ -554,8 +636,13 @@ def _p_users(ctx, v, res, seen):
     role = db_session.scalar(select(Role).where(_ilike_eq(Role.name, v["role"])))
     if role is None:
         problems.append(f"Unknown role '{v['role']}' (create it on Roles & permissions first)")
+    elif not ctx.user.is_admin and role.is_admin:
+        problems.append(f"Only an administrator can give the administrator role '{role.name}'")
     elif not ctx.user.is_admin and (role.is_admin or not role.perm_set <= ctx.user.perm_set):
         problems.append(f"You cannot give the role '{role.name}' (it has rights you do not have)")
+    elif not ctx.user.is_admin and role.perm_set & set(ADMIN_ONLY_PERMS):
+        problems.append(f"Only an administrator can give the role '{role.name}' (it includes "
+                        + ", ".join(PERMISSION_LABELS[k] for k in ADMIN_ONLY_PERMS if k in role.perm_set) + ")")
     if v["email"] and not EMAIL_RE.match(v["email"]):
         problems.append(f"'{v['email']}' is not a valid email address")
     malls = None
@@ -661,6 +748,7 @@ PROCESSORS = {
                              "Service", "Post", "Planned MP"),
     "equipment_alloc": _alloc(EquipmentCategory, EquipmentItem, MallEquipment, "item_id", "total_nos", "category",
                               "item", "Category", "Equipment", "Total Nos"),
+    "roles": _p_roles,
     "users": _p_users,
     "ppm": _p_ppm,
 }
@@ -672,9 +760,12 @@ SHEET_PERM = {"users": "users.manage", "ppm": "maintenance.schedules"}
 
 
 def may_use(user, key) -> bool:
-    """Can this user upload / download this sheet? Users: anyone with the 'Users' right (with or without 'Bulk upload')."""
+    """Can this user upload / download this sheet? Users: anyone with the 'Users' right (with or without 'Bulk upload');
+    Roles: anyone with the 'Roles & permissions' right (with or without 'Bulk upload')."""
     if key == "users":
         return user.has("users.manage")
+    if key == "roles":
+        return user.has("roles.manage")
     return user.has("bulk.upload") and (key not in SHEET_PERM or user.has(SHEET_PERM[key]))
 
 
@@ -787,6 +878,11 @@ def _export_rows(key, user):
             .where(Mall.id.in_(mine or {0}))).all()
         rows.sort(key=lambda r: (natural_key(r[1]), r[5], r[2], r[6], natural_key(r[3])))
         return [[r[0], r[2], r[3], r[4], "Yes"] for r in rows]
+    if key == "roles":
+        return [[r.name, r.description or None, yes(r.is_admin),
+                 None if r.is_admin else ("Unlimited" if r.backdate_days is None else r.backdate_days),
+                 *[yes(k in r.perm_set) for k in PERMISSIONS]]
+                for r in db_session.scalars(select(Role).order_by(Role.name))]
     if key == "users":
         users = [u for u in db_session.scalars(select(User).order_by(User.username)).unique().all()
                  if u.id == user.id or {m.id for m in u.malls} <= mine]
@@ -809,8 +905,11 @@ def _instructions(ws, roles, sheets=SHEETS):
     ws.column_dimensions["B"].width = 26
     ws.column_dimensions["C"].width = 30
     ws.column_dimensions["D"].width = 90
-    ws["B2"] = ("Facility DSR – bulk upload of users" if [s.key for s in sheets] == ["users"]
-                else "Facility DSR – bulk upload of masters and users")
+    keys = [s.key for s in sheets]
+    ws["B2"] = ("Facility DSR – bulk upload of users" if keys == ["users"] else
+                "Facility DSR – bulk upload of roles" if keys == ["roles"] else
+                "Facility DSR – bulk upload of roles and users" if keys == ["roles", "users"] else
+                "Facility DSR – bulk upload of masters and users")
     ws["B2"].font = Font(bold=True, size=16, color="0F172A")
     ws["B3"] = f"Generated {local_now():%d %b %Y %H:%M}. Upload it on Masters → Bulk upload."
     ws["B3"].font = Font(color="6B778C", size=10)
@@ -824,6 +923,9 @@ def _instructions(ws, roles, sheets=SHEETS):
         "Nothing is changed or deleted in existing data. New posts / equipment / requirements may be added under existing services / categories.",
         "Passwords are required for every (new) user.",
     ]
+    if "roles" in keys:
+        rules += ["Roles: Yes in a right's column gives that right; rights it needs are added too (e.g. Enter footfall gives View footfall).",
+                  "   You cannot give rights you do not have yourself; only an administrator can create an Administrator role."]
     r = 5
     ws.cell(r, 2, "How it works").font = Font(bold=True, size=12, color=BRAND)
     for text in rules:
@@ -904,7 +1006,9 @@ def build_template(with_data: bool, user=None, only=None) -> bytes:
                                     errorTitle=c.header, error=f"Choose a value from the list for {c.header}.")
                 dv.add(rng)
                 ws.add_data_validation(dv)
-        ws.row_dimensions[1].height = 30
+        ws.row_dimensions[1].height = 92 if spec.key == "roles" else 30   # right names wrap over a few lines
+        if spec.key == "roles":
+            ws.freeze_panes = "B2"   # keep the role name in view while scrolling across the rights
         ws.auto_filter.ref = f"A1:{get_column_letter(len(spec.cols))}1"
         if with_data:
             for i, row in enumerate(_export_rows(spec.key, user), 2):

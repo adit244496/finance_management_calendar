@@ -17,7 +17,7 @@ const ACTIONS = {
 const LINKS = {
   segments: '/admin/segments', companies: '/admin/companies', compliance_requirements: '/admin/compliance-requirements',
   projects: '/admin/malls', manpower_master: '/admin/manpower-master', equipment_master: '/admin/equipment-master',
-  manpower_alloc: '/admin/mall-config', equipment_alloc: '/admin/mall-config', users: '/admin/users',
+  manpower_alloc: '/admin/mall-config', equipment_alloc: '/admin/mall-config', roles: '/admin/roles', users: '/admin/users',
   ppm: '/maintenance/schedules?view=list',
 }
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
@@ -128,9 +128,13 @@ function SheetGuide({ sheets }) {
 export default function BulkUpload() {
   const { notify, has } = useApp()
   const [sp] = useSearchParams()
-  // users-only mode: from the Users page (?only=users), or for someone with the 'Users' right but not 'Bulk upload'
-  const usersOnly = sp.get('only') === 'users' || !has('bulk.upload')
-  const only = usersOnly ? { only: 'users' } : {}
+  // users-only / roles-only mode: from the Users or Roles page (?only=users / ?only=roles), or for someone with the
+  // 'Users' or 'Roles & permissions' right but not 'Bulk upload' (the server applies the same rule)
+  const asked = ['users', 'roles'].includes(sp.get('only')) ? sp.get('only') : null
+  const mode = asked || (has('bulk.upload') ? null : has('users.manage') ? 'users' : 'roles')
+  const usersOnly = mode === 'users'
+  const rolesOnly = mode === 'roles'
+  const only = mode ? { only: mode } : {}
   const guide = useFetch('/admin/bulk/sheets', only)
   const inputRef = useRef(null)
   const [file, setFile] = useState(null)
@@ -145,7 +149,7 @@ export default function BulkUpload() {
   const download = async (withData) => {
     setDownloading(withData ? 'data' : 'blank')
     try {
-      const stem = usersOnly ? 'facility_dsr_users' : 'facility_dsr_masters'
+      const stem = usersOnly ? 'facility_dsr_users' : rolesOnly ? 'facility_dsr_roles' : 'facility_dsr_masters'
       await apiDownload('/admin/bulk/template', { ...(withData ? { data: 1 } : {}), ...only },
         withData ? `${stem}_${todayISO()}.xlsx` : `${stem}_template.xlsx`)
     } catch (e) {
@@ -155,11 +159,11 @@ export default function BulkUpload() {
     }
   }
 
-  const send = async (f, mode) => {
+  const send = async (f, step) => {
     const fd = new FormData()
     fd.append('file', f)
-    fd.append('mode', mode)
-    if (usersOnly) fd.append('only', 'users')
+    fd.append('mode', step)   // validate | import
+    if (mode) fd.append('only', mode)   // users / roles page: only that sheet
     return apiForm('/admin/bulk/import', fd)
   }
 
@@ -216,9 +220,13 @@ export default function BulkUpload() {
         <PageHeader eyebrow="Administration" title="Bulk upload users" subtitle="Create and update many user accounts from one Excel file">
           <Link className="btn" to="/admin/users">Back to Users</Link>
         </PageHeader>
+      ) : rolesOnly ? (
+        <PageHeader eyebrow="Administration" title="Bulk upload roles" subtitle="Create many roles and their rights from one Excel file">
+          <Link className="btn" to="/admin/roles">Back to Roles &amp; permissions</Link>
+        </PageHeader>
       ) : (
         <PageHeader eyebrow="Masters" title="Bulk upload"
-          subtitle="Create and update segments, projects, all masters, allocations, users and PPM schedules from one Excel file" />
+          subtitle="Create and update segments, projects, all masters, allocations, roles, users and PPM schedules from one Excel file" />
       )}
 
       <div className="bulk-steps">
@@ -226,7 +234,9 @@ export default function BulkUpload() {
           <span className="step-n">1</span>
           <div className="step-body">
             <h3>Download the workbook</h3>
-            <p className="muted">{usersOnly ? 'One Users sheet. Type the role name (its column note lists the roles); Yes / No from a dropdown.' : 'One sheet per master. Type segment and role names (each column note lists the valid names); frequencies, validity and Yes / No have dropdowns.'}</p>
+            <p className="muted">{usersOnly ? 'One Users sheet. Type the role name (its column note lists the roles); Yes / No from a dropdown.'
+              : rolesOnly ? 'One Roles sheet: role name, description, administrator, backdate days, then one Yes / No column per right (dropdowns).'
+                : 'One sheet per master. Type segment and role names (each column note lists the valid names); frequencies, validity and Yes / No have dropdowns.'}</p>
             <div className="step-actions">
               <button className="btn" onClick={() => download(false)} disabled={!!downloading}>
                 {downloading === 'blank' ? <span className="spinner" /> : <FileDown size={16} />} Blank template
@@ -287,11 +297,11 @@ export default function BulkUpload() {
               {stage === 'done' || result.errors || !result.changes
                 ? <button className="btn" onClick={reset}><RefreshCw size={15} /> Upload another file</button>
                 : <>
-                    <button className="btn btn-ghost" onClick={reset}>Cancel</button>
-                    <button className="btn btn-primary" onClick={doImport} disabled={stage === 'importing'}>
-                      {stage === 'importing' ? <><span className="spinner spinner-light" /> Importing…</> : <>Import {plural(result.changes, 'change')} <ArrowRight size={15} /></>}
-                    </button>
-                  </>}
+                  <button className="btn btn-ghost" onClick={reset}>Cancel</button>
+                  <button className="btn btn-primary" onClick={doImport} disabled={stage === 'importing'}>
+                    {stage === 'importing' ? <><span className="spinner spinner-light" /> Importing…</> : <>Import {plural(result.changes, 'change')} <ArrowRight size={15} /></>}
+                  </button>
+                </>}
             </div>
           </div>
 

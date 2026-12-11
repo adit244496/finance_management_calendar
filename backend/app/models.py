@@ -56,6 +56,8 @@ PERMISSION_GROUPS = [
     ]),
 ]
 PERMISSIONS = [k for _, items in PERMISSION_GROUPS for k, _ in items]
+# Rights only an administrator may give or take away (on roles, extra rights or by choosing a role).
+ADMIN_ONLY_PERMS = ("alerts.manage", "ai.manage", "system.manage")
 PERMISSION_LABELS = {k: label for _, items in PERMISSION_GROUPS for k, label in items}
 # Having a right implies the rights it needs to be useful.
 IMPLIES = {
@@ -75,6 +77,12 @@ def expand_perms(keys):
         if not more:
             return out
         out |= more
+
+
+def drop_perms(perms, removed):
+    """perms without the removed rights and without any right that needs a removed one."""
+    removed = set(removed)
+    return {k for k in perms if not (expand_perms([k]) & removed)}
 
 
 def parse_perms(text_value):
@@ -179,6 +187,9 @@ class User(Base):
     password_changed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     # Rights given to this user on top of the role (comma separated, see PERMISSIONS).
     extra_perms: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # Rights of the role taken away from this user only (comma separated). Rights that need a removed
+    # right (e.g. "enter footfall" needs "view footfall") are taken away with it.
+    removed_perms: Mapped[str] = mapped_column(Text, default="", server_default="")
     # Compliance reminder emails: False = each reminder by itself, True = one daily digest (in-app stays instant)
     reminder_digest: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     last_digest_on: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
@@ -214,14 +225,20 @@ class User(Base):
         return parse_perms(self.extra_perms)
 
     @property
+    def removed_perm_set(self):
+        return {p.strip() for p in (self.removed_perms or "").split(",") if p.strip() in PERMISSION_LABELS}
+
+    @property
     def perm_set(self):
         # cached on the instance; the key changes whenever the role or extra rights change
         key = (self.role_id, self.role.is_admin if self.role else False, self.role.perms if self.role else None,
-               self.extra_perms)
+               self.extra_perms, self.removed_perms)
         cached = self.__dict__.get("_perm_cache")
         if cached and cached[0] == key:
             return cached[1]
         value = set(PERMISSIONS) if self.is_admin else (self.role.perm_set if self.role else set()) | self.extra_perm_set
+        if not self.is_admin and self.removed_perm_set:
+            value = drop_perms(value, self.removed_perm_set)
         self.__dict__["_perm_cache"] = (key, value)
         return value
 
@@ -259,6 +276,7 @@ class User(Base):
                 "must_change_password": self.must_change_password,
                 "password_changed_at": iso(self.password_changed_at),
                 "extra_perms": sorted(self.extra_perm_set, key=PERMISSIONS.index),
+                "removed_perms": [] if self.is_admin else sorted(self.removed_perm_set, key=PERMISSIONS.index),
                 "permissions": self.permissions()}
 
 

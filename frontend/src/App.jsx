@@ -128,7 +128,7 @@ function usePrefetchPages(signedIn) {
   useEffect(() => {
     if (!signedIn) return undefined
     const timers = []
-    const run = () => Object.values(PAGES).forEach((load, i) => timers.push(window.setTimeout(() => load().catch(() => {}), i * 150)))
+    const run = () => Object.values(PAGES).forEach((load, i) => timers.push(window.setTimeout(() => load().catch(() => { }), i * 150)))
     const idle = window.requestIdleCallback ? window.requestIdleCallback(run, { timeout: 4000 }) : window.setTimeout(run, 1500)
     return () => {
       if (window.cancelIdleCallback) window.cancelIdleCallback(idle)
@@ -178,7 +178,7 @@ export default function App() {
         <Route path="admin/entry-alerts" element={need('alerts.manage', <EntryAlerts />)} />
         <Route path="admin/ai-assistant" element={need('ai.manage', <AiAssistant />)} />
         <Route path="past-data" element={<Guard allow={isAdmin}><Page><PastData /></Page></Guard>} />
-        <Route path="admin/bulk-upload" element={<Guard allow={has('bulk.upload', 'users.manage')}><Page><BulkUpload /></Page></Guard>} />
+        <Route path="admin/bulk-upload" element={<Guard allow={has('bulk.upload', 'users.manage', 'roles.manage')}><Page><BulkUpload /></Page></Guard>} />
         <Route path="admin/companies" element={<Guard allow={has('renewals.manage', 'masters.manage')}><Page><Companies /></Page></Guard>} />
         <Route path="admin/compliance-requirements" element={<Guard allow={has('renewals.manage', 'masters.manage')}><Page><ComplianceRequirements /></Page></Guard>} />
         <Route path="compliance" element={<Page><Compliance /></Page>} />
