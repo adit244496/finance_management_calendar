@@ -18,6 +18,7 @@ venv/
 
 # Node
 frontend/node_modules/
+frontend/dist/
 
 # Build / packaging output (frontend/dist is kept on purpose: the server can run without Node)
 finance_management_calendar.tar.gz
