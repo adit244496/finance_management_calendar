@@ -569,12 +569,9 @@ def role_create():
     return jsonify(role.to_dict()), 201
 
 
-@bp.put("/roles/<int:role_id>")
-@perm_required("roles.manage")
-def role_update(role_id):
-    role = _get(Role, role_id, "Role")
+def _check_role_update(role, data):
+    """Rules for changing an existing role (Roles & permissions page and bulk upload)."""
     _guard_role(role)
-    data = json_body()
     if role.is_admin and not data.get("is_admin"):
         if _admin_roles() <= 1:
             raise ApiError(f"'{role.name}' is the only administrator role, so it cannot be deactivated")
@@ -582,6 +579,14 @@ def role_update(role_id):
             _keep_admins(_active_admins(exclude_role=role.id), f"Cannot clear the Administrator tick on '{role.name}': its users are the only active administrators")
     if role.id == g.user.role_id and role.is_admin and not data.get("is_admin"):
         raise ApiError("You cannot remove administrator rights from your own role")
+
+
+@bp.put("/roles/<int:role_id>")
+@perm_required("roles.manage")
+def role_update(role_id):
+    role = _get(Role, role_id, "Role")
+    data = json_body()
+    _check_role_update(role, data)
     before = _role_snapshot(role)
     _apply_role(role, data)
     _commit("A role with this name already exists")

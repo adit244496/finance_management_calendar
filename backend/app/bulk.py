@@ -1,17 +1,23 @@
-"""Bulk Excel upload / download for all masters and users - ADD ONLY: rows matching existing data are errors.
+"""Bulk Excel upload / download for all masters and users.
 
 One workbook, one sheet per master, processed in dependency order inside a single transaction:
 
     Segments -> Projects -> Manpower master -> Equipment master -> Companies -> Compliance requirements
     -> Manpower allocation -> Equipment allocation -> Roles -> Users -> Assets -> PPM schedules
 
+so a project, post, equipment or role added on one sheet can be used on the sheets after it.
+
 Rights: the 'Bulk upload' right covers every master sheet; Users also needs 'Users' (and people with only the
 'Users' right can bulk upload the Users sheet on its own); Roles needs 'Roles & permissions' (also on its own);
 PPM schedules also needs the PPM schedules right.
 
-Rows are matched on a natural key (project code, service + post, username, project + asset name …). Bulk upload only
-adds: a row that matches existing data is an error (change existing entries on their pages). New items may be added
-under an existing service / category; the existing service / category itself is left as it is.
+Rows are matched on a natural key (project code, service + post, username, project + asset name …):
+  * no match            -> the row is added;
+  * match, same values  -> warning, the row is skipped (cells left blank are not compared);
+  * match, other values -> warning listing the differences; the app keeps its values unless the uploader chose
+                           Update for that row (`updates`), which applies the row with the same rules as the
+                           entry's own page (admin protections, rights, plan lock …).
+A row that refers to a master row which itself has an error says so ("fix row N of sheet X first").
 
 Every upload is validated as a dry run first. The real import is all-or-nothing: if any row has an
 error, nothing is saved.
@@ -95,7 +101,7 @@ def _right_cols():
 SHEETS = [
     Sheet("segments", "Segments", "Project segments (Malls, Business Parks, Residentials …) and whether they keep footfall & parking.",
           "Segment", [
-        Col("Segment", "name", True, width=22, maxlen=32, help="Name of a NEW segment, e.g. Warehousing. Existing segments are refused."),
+        Col("Segment", "name", True, width=22, maxlen=32, help="Segment name, e.g. Warehousing. An existing segment is compared with the row (skipped if the same; you may choose to update it)."),
         Col("Footfall & parking", "footfall", kind="bool", width=12,
             help="Yes if projects in this segment fill the footfall & parking DSR. Blank on a new segment = the usual default (Malls only)."),
         Col("Order", "order", kind="int", width=9, help="Report order (optional)."),
@@ -126,7 +132,7 @@ SHEETS = [
         _active("Yes / No for the new equipment (or the new category when Equipment is blank). Blank = Yes."),
     ]),
     Sheet("companies", "Companies", "Companies / legal entities that hold licences (legal compliance).", "Company", [
-        Col("Company", "name", True, width=34, maxlen=160, help="Full name of a NEW company / legal entity. Existing companies are refused."),
+        Col("Company", "name", True, width=34, maxlen=160, help="Full name of the company / legal entity. An existing company is compared with the row (skipped if the same; you may choose to update it)."),
         Col("Code", "code", width=12, maxlen=20, help="Short code shown in the register, e.g. ERPL (optional)."),
         Col("Order", "order", kind="int", width=9, help="Display order (optional)."),
         _active(),
@@ -162,7 +168,7 @@ SHEETS = [
     ]),
     Sheet("roles", "Roles", "Roles and the rights they give (Roles & permissions). New roles can be used on the Users sheet below.",
           "Role", [
-        Col("Role", "name", True, width=22, maxlen=64, help="Name of a NEW role, e.g. Site engineer. Existing roles are refused."),
+        Col("Role", "name", True, width=22, maxlen=64, help="Role name, e.g. Site engineer. An existing role is compared with the row (skipped if the same; you may choose to update it)."),
         Col("Description", "description", width=28, maxlen=255),
         Col("Administrator", "is_admin", kind="bool", width=13,
             help="Yes = every right, on every page (only an administrator can create such a role). The right columns are then ignored. Blank = No."),
@@ -180,7 +186,7 @@ SHEETS = [
             help="Project codes separated by commas, e.g. CCSL, CCNT. Administrators see all projects anyway."),
         _active(),
         Col("Password", "password", width=16, maxlen=128,
-            help="Required. 8+ characters, letters and numbers, not containing the username."),
+            help="Required for a new user. 8+ characters, letters and numbers, not containing the username. For an existing user it resets the password only if you choose Update."),
         Col("Must change password", "must_change", kind="bool", width=12,
             help="Yes (default): the user must choose a new password at first sign-in."),
     ]),
@@ -341,10 +347,24 @@ def read_workbook(data: bytes):
 
 # =========================================================================== import engine
 class Ctx:
-    def __init__(self, user):
+    def __init__(self, user, updates=()):
         self.user = user
         self.sheets = []
         self.created = set()   # (table, id) of groups (services, categories) created by this upload
+        self.updates = set(updates)   # (sheet key, excel row) the uploader chose to update
+        self.failed = {}       # sheet key -> [(excel row, values)] of rows with an error (for later sheets' hints)
+
+    def failed_row(self, sheet_key, match):
+        """' – it is on row N of the X sheet, which has an error: fix that row first' when a row with an error on an
+        earlier sheet would have supplied what this row needs; '' otherwise."""
+        for row_no, vals in self.failed.get(sheet_key, []):
+            try:
+                if match(vals):
+                    return (f" – it is on row {row_no} of the {SHEET_BY_KEY[sheet_key].title} sheet, which has an error: "
+                            "fix that row first")
+            except (AttributeError, TypeError, KeyError):
+                continue
+        return ""
 
     @property
     def my_ids(self):
@@ -385,10 +405,86 @@ class RowResult:
         self.label = ""
         self.changes = []
         self.errors = []
+        self.warnings = []
+        self.diffs = []          # [{"field", "app", "excel"}] when the row matches an entry with other values
+        self.can_update = False  # the differences may be applied (Update button)
+        self.selected = False    # the uploader chose Update for this row
 
     def as_dict(self):
         return {"row": self.row, "action": self.action, "label": self.label,
-                "changes": self.changes, "errors": self.errors}
+                "changes": self.changes, "errors": self.errors, "warnings": self.warnings,
+                "diffs": self.diffs, "can_update": self.can_update, "selected": self.selected}
+
+
+# ---------------------------------------------------------------- existing entries: compare, skip or update
+def _show(v) -> str:
+    if v is None or v == "":
+        return "(blank)"
+    if isinstance(v, bool):
+        return "Yes" if v else "No"
+    if isinstance(v, (datetime, date)):
+        return v.strftime("%d-%m-%Y")
+    return str(v)
+
+
+def _cmp(diffs, label, excel, app, same=None, show=_show):
+    """Record a difference between the Excel value and the app's value. A blank Excel cell (None) is not compared."""
+    if excel is None:
+        return
+    if not (same(excel, app) if same else excel == app):
+        diffs.append({"field": label, "app": show(app), "excel": show(excel)})
+
+
+def _same_text(a, b):
+    return (a or "").strip() == (b or "").strip()
+
+
+def _same_ci(a, b):
+    return (a or "").strip().lower() == (b or "").strip().lower()
+
+
+def _message(e) -> str:
+    return e.message if isinstance(e, ApiError) else "; ".join(str(a) for a in e.args)
+
+
+def _offer(ctx, res, sheet_key, diffs, apply, objs, creating=False):
+    """A row that matches an existing entry. No differences: warning, skipped. Differences: the app keeps its values
+    unless the uploader chose Update for this row; `apply()` makes the change with the page's own rules - it is tried
+    either way (so the Update button is only offered when it would work) and undone again when not chosen.
+    `creating`: the row also adds something (e.g. a new post under an existing service whose order differs)."""
+    if not diffs:
+        if not creating:
+            res.action = "unchanged"
+            res.warnings.append("Already in the app with the same values – skipped")
+        return
+    res.diffs = diffs
+    res.selected = (sheet_key, res.row) in ctx.updates
+
+    def undo():
+        for o in objs:
+            if o is not None and o in db_session:
+                db_session.expire(o)   # nothing was flushed yet: forget the trial changes
+
+    try:
+        apply()
+    except (CellError, ApiError) as e:
+        undo()
+        if res.selected:
+            raise CellError(f"Cannot update: {_message(e)}")
+        res.action = res.action if creating else "differs"
+        res.warnings.append(f"Differs from the app – the app's values are kept (it cannot be updated: {_message(e)})")
+        return
+    res.can_update = True
+    if res.selected:
+        if not creating:
+            res.action = "update"
+        res.changes += ["password reset" if d["field"] == "Password" else f"{d['field']}: {d['app']} → {d['excel']}"
+                        for d in diffs]
+    else:
+        undo()
+        if not creating:
+            res.action = "differs"
+        res.warnings.append("Differs from the app – the app's values are kept unless you choose Update")
 
 
 def _parse_row(spec: Sheet, raw: dict, res: RowResult):
@@ -414,8 +510,25 @@ def _p_projects(ctx, v, res, seen):
     res.label = code
     if (dup := seen.get(code)):
         raise CellError(f"Project {code} appears twice (also row {dup})")
-    if ctx.lookup_mall(code, any_mall=True) is not None:
-        raise CellError(f"Project {code} already exists – bulk upload only adds new projects (change it on Masters → Projects)")
+    if (m := ctx.lookup_mall(code, any_mall=True)) is not None:
+        if m.id not in ctx.my_ids:
+            res.action = "unchanged"
+            res.warnings.append(f"Project {m.code} already exists and is not one of your projects – skipped")
+            return code
+        diffs = []
+        _cmp(diffs, "Name", v["name"], m.name, _same_text)
+        _cmp(diffs, "City", v["city"], m.city, _same_text)
+        _cmp(diffs, "Segment", v["segment"], m.segment or default_segment(), _same_ci)
+        _cmp(diffs, "Active", v["active"], m.is_active)
+
+        def apply():
+            from .routes.admin import _apply_mall
+            _apply_mall(m, {"code": m.code, "name": v["name"] or m.name,
+                            "city": m.city if v["city"] is None else v["city"],
+                            "segment": v["segment"] or m.segment or default_segment(),
+                            "is_active": m.is_active if v["active"] is None else v["active"]})
+        _offer(ctx, res, "projects", diffs, apply, [m])
+        return code
     m = Mall(code=code, name=v["name"], city=v["city"] or "", segment=v["segment"] or default_segment(),
              is_active=True if v["active"] is None else v["active"])
     db_session.add(m)
@@ -424,9 +537,10 @@ def _p_projects(ctx, v, res, seen):
     return code
 
 
-def _group(ctx, Cat, name, order, cat_word, item_name, page):
-    """The service / category of a master row: created if new. An existing one (not created by this upload) can take
-    new items, but bulk upload cannot change it or add it again."""
+def _group(ctx, Cat, name, order):
+    """The service / category of a master row -> (category, created now, already in the app before this upload).
+    New: created. Made earlier in this file: its later rows may set the order. Already in the app: left as it is here
+    (the caller compares it with the row)."""
     cat = _find_cat(Cat, name)
     if cat is None:
         if order is None:
@@ -435,45 +549,79 @@ def _group(ctx, Cat, name, order, cat_word, item_name, page):
         db_session.add(cat)
         db_session.flush()
         ctx.created.add((Cat.__tablename__, cat.id))
-        return cat, True
-    if (Cat.__tablename__, cat.id) in ctx.created:   # made earlier in this file: its later rows may set the order
+        return cat, True, False
+    if (Cat.__tablename__, cat.id) in ctx.created:
         if order is not None:
             cat.sort_order = order
-        return cat, False
-    if not item_name:
-        raise CellError(f"{cat_word.capitalize()} {cat.name} already exists – bulk upload only adds new entries (change it on {page})")
-    if order is not None and order != cat.sort_order:
-        raise CellError(f"{cat_word.capitalize()} order of the existing {cat_word} {cat.name} cannot be changed by bulk upload "
-                        f"(it is {cat.sort_order}) – leave it blank, or change it on {page}")
-    return cat, False
+        return cat, False, False
+    return cat, False, True
 
 
-def _master(Cat, Item, cat_key, item_key, cat_order, item_order, cat_word, item_word, page):
+def _group_rows(ctx, res, sheet_key, cat, existing, v, cat_order, cat_word, item=None, item_order=None, item_word="",
+                extra_diffs=(), extra_apply=None):
+    """Compare / update an existing category row (item None) or an existing item row with the Excel row."""
+    diffs = []
+    if existing:
+        _cmp(diffs, f"{cat_word.capitalize()} order", v[cat_order], cat.sort_order)
+    if item is None:
+        if existing:
+            _cmp(diffs, "Active", v["active"], cat.is_active)
+    else:
+        _cmp(diffs, f"{item_word.capitalize()} order", v[item_order], item.sort_order)
+        diffs += list(extra_diffs)
+        _cmp(diffs, "Active", v["active"], item.is_active)
+
+    def apply():
+        if existing and v[cat_order] is not None:
+            cat.sort_order = v[cat_order]
+        if item is None:
+            if existing and v["active"] is not None:
+                cat.is_active = v["active"]
+            return
+        if extra_apply:
+            extra_apply()
+        if v[item_order] is not None:
+            item.sort_order = v[item_order]
+        if v["active"] is not None:
+            item.is_active = v["active"]
+    _offer(ctx, res, sheet_key, diffs, apply, [cat, item])
+
+
+def _master(sheet_key, Cat, Item, cat_key, item_key, cat_order, item_order, cat_word, item_word):
     def proc(ctx, v, res, seen):
         cname, iname = v[cat_key], v[item_key]
         res.label = f"{cname} › {iname}" if iname else cname
         key = (cname.lower(), (iname or "").lower())
         if (dup := seen.get(key)):
             raise CellError(f"Duplicate of row {dup}")
-        cat, created = _group(ctx, Cat, cname, v[cat_order], cat_word, iname, page)
+        cat, created, existing = _group(ctx, Cat, cname, v[cat_order])
         if iname:
-            if _find_item(Item, cat.id, iname) is not None:
-                raise CellError(f"{item_word.capitalize()} {iname} already exists under {cat.name} – bulk upload only adds new entries "
-                                f"(change it on {page})")
+            item = _find_item(Item, cat.id, iname)
+            if item is not None:   # the post / equipment is already in the app
+                _group_rows(ctx, res, sheet_key, cat, existing, v, cat_order, cat_word, item, item_order, item_word)
+                return key
             order = v[item_order]
             if order is None:
                 order = (db_session.scalar(select(func.max(Item.sort_order)).where(Item.category_id == cat.id)) or 0) + 1
             db_session.add(Item(category_id=cat.id, name=iname, sort_order=order,
                                 is_active=True if v["active"] is None else v["active"]))
-            created = True
-        elif v["active"] is not None and created:
+            res.action = "create"
+            if existing:   # new item under an existing service / category: its order may differ
+                diffs = []
+                _cmp(diffs, f"{cat_word.capitalize()} order", v[cat_order], cat.sort_order)
+                _offer(ctx, res, sheet_key, diffs, lambda: setattr(cat, "sort_order", v[cat_order]), [cat], creating=True)
+            return key
+        if existing:
+            _group_rows(ctx, res, sheet_key, cat, existing, v, cat_order, cat_word)
+            return key
+        if v["active"] is not None and created:
             cat.is_active = v["active"]
         res.action = "create" if created else "unchanged"
         return key
     return proc
 
 
-def _alloc(Cat, Item, Link, fk, qty_attr, cat_key, item_key, cat_word, item_word, qty_word):
+def _alloc(sheet_key, master_key, Cat, Item, Link, fk, qty_attr, cat_key, item_key, cat_word, item_word, qty_word):
     def proc(ctx, v, res, seen):
         code = v["project"].upper()
         res.label = f"{code} · {v[cat_key]} › {v[item_key]}"
@@ -484,15 +632,23 @@ def _alloc(Cat, Item, Link, fk, qty_attr, cat_key, item_key, cat_word, item_word
             raise CellError("Assigned = No (removing an allocation) is not possible in bulk upload – use Masters → Project configuration")
         mall = ctx.lookup_mall(code)
         if mall is None:
-            raise CellError(f"Unknown project code '{code}'")
+            raise CellError(f"Unknown project code '{code}'" + ctx.failed_row("projects", lambda r: r["code"].upper() == code))
+        same_master = lambda r: _same_ci(r[cat_key], v[cat_key]) and _same_ci(r[item_key], v[item_key])  # noqa: E731
         cat = _find_cat(Cat, v[cat_key])
         if cat is None:
-            raise CellError(f"{cat_word} '{v[cat_key]}' is not in the master (add it on the master sheet)")
+            raise CellError(f"{cat_word} '{v[cat_key]}' is not in the master (add it on the master sheet)"
+                            + ctx.failed_row(master_key, lambda r: same_master(r) or (_same_ci(r[cat_key], v[cat_key])
+                                                                                       and not r[item_key])))
         item = _find_item(Item, cat.id, v[item_key])
         if item is None:
-            raise CellError(f"{item_word} '{v[item_key]}' is not under {cat.name} in the master")
-        if db_session.scalar(select(Link).where(Link.mall_id == mall.id, getattr(Link, fk) == item.id)) is not None:
-            raise CellError(f"{item.name} is already allocated to {mall.code} – change it on Masters → Project configuration")
+            raise CellError(f"{item_word} '{v[item_key]}' is not under {cat.name} in the master"
+                            + ctx.failed_row(master_key, same_master))
+        link = db_session.scalar(select(Link).where(Link.mall_id == mall.id, getattr(Link, fk) == item.id))
+        if link is not None:   # already allocated: compare the quantity
+            diffs = []
+            _cmp(diffs, qty_word, v["qty"], getattr(link, qty_attr))
+            _offer(ctx, res, sheet_key, diffs, lambda: setattr(link, qty_attr, v["qty"]), [link])
+            return key
         if v["qty"] is None:
             raise CellError(f"{qty_word} is required")
         db_session.add(Link(mall_id=mall.id, **{fk: item.id, qty_attr: v["qty"]}))
@@ -509,7 +665,24 @@ def _p_segments(ctx, v, res, seen):
         raise CellError(f"Segment {name} appears twice (also row {dup})")
     seg = db_session.scalar(select(Segment).where(_ilike_eq(Segment.name, name)))
     if seg is not None:
-        raise CellError(f"Segment {seg.name} already exists – bulk upload only adds new segments (change it on Masters → Segments)")
+        res.label = seg.name
+        diffs = []
+        _cmp(diffs, "Footfall & parking", v["footfall"], segment_has_footfall(seg))
+        _cmp(diffs, "Order", v["order"], seg.sort_order)
+        _cmp(diffs, "Active", v["active"], seg.is_active)
+
+        def apply():   # the rules of Masters → Segments
+            if v["active"] is False and seg.is_active and not db_session.scalar(
+                    select(func.count()).select_from(Segment).where(Segment.is_active, Segment.id != seg.id)):
+                raise CellError("At least one segment must stay active")
+            if v["footfall"] is not None:
+                seg.has_footfall = v["footfall"]
+            if v["order"] is not None:
+                seg.sort_order = v["order"]
+            if v["active"] is not None:
+                seg.is_active = v["active"]
+        _offer(ctx, res, "segments", diffs, apply, [seg])
+        return key
     order = v["order"] if v["order"] is not None else (db_session.scalar(select(func.max(Segment.sort_order))) or 0) + 1
     db_session.add(Segment(name=name, sort_order=order, is_active=True if v["active"] is None else v["active"],
                            has_footfall=v["footfall"]))
@@ -525,7 +698,22 @@ def _p_companies(ctx, v, res, seen):
         raise CellError(f"Company {name} appears twice (also row {dup})")
     c = db_session.scalar(select(Company).where(_ilike_eq(Company.name, name)))
     if c is not None:
-        raise CellError(f"Company {c.name} already exists – bulk upload only adds new companies (change it on Masters → Companies)")
+        res.label = c.name
+        diffs = []
+        _cmp(diffs, "Code", v["code"], c.code, _same_ci)
+        _cmp(diffs, "Order", v["order"], c.sort_order)
+        _cmp(diffs, "Active", v["active"], c.is_active)
+
+        def apply():
+            from .routes.compliance import _apply_company
+            data = {"name": c.name, "code": c.code if v["code"] is None else v["code"]}
+            if v["order"] is not None:
+                data["sort_order"] = v["order"]
+            if v["active"] is not None:
+                data["is_active"] = v["active"]
+            _apply_company(c, data)
+        _offer(ctx, res, "companies", diffs, apply, [c])
+        return key
     order = v["order"] if v["order"] is not None else (db_session.scalar(select(func.max(Company.sort_order))) or 0) + 1
     db_session.add(Company(name=name, code=(v["code"] or "").upper(), sort_order=order,
                            is_active=True if v["active"] is None else v["active"]))
@@ -544,23 +732,110 @@ def _p_requirements(ctx, v, res, seen):
         raise CellError("Validity period: give the number of years / months (1 – 600)")
     if (kind or v["validity_n"] is not None or v["authority"] or v["act"]) and not iname:
         raise CellError("Authority, Rules / Act and validity belong to a requirement – fill the Requirement column")
-    page = "Masters → Compliance requirements"
-    cat, created = _group(ctx, ComplianceCategory, cname, v["category_order"], "category", iname, page)
+    cat, created, existing = _group(ctx, ComplianceCategory, cname, v["category_order"])
     if iname:
-        if db_session.scalar(select(ComplianceRequirement).where(
-                ComplianceRequirement.category_id == cat.id, _ilike_eq(ComplianceRequirement.name, iname))) is not None:
-            raise CellError(f"Requirement {iname} already exists under {cat.name} – bulk upload only adds new entries (change it on {page})")
+        r = db_session.scalar(select(ComplianceRequirement).where(
+            ComplianceRequirement.category_id == cat.id, _ilike_eq(ComplianceRequirement.name, iname)))
+        if r is not None:   # the requirement is already in the app: compare it
+            target_kind = kind or r.validity or ""
+            extra = []
+            _cmp(extra, "Issuing authority", v["authority"], r.authority, _same_text)
+            _cmp(extra, "Rules / Act", v["act"], r.act, _same_text)
+            _cmp(extra, "Validity", kind, r.validity or "", show=lambda k: VALIDITY_LABELS.get(k) or "(blank)")
+            if target_kind in ("years", "months") or v["validity_n"] is not None:
+                _cmp(extra, "Validity period", v["validity_n"], r.validity_n)
+
+            def extra_apply():
+                if v["validity_n"] is not None and target_kind not in ("years", "months"):
+                    raise CellError("Validity period only applies to Years or Months – fill Validity too")
+                if v["validity_n"] is not None and not 1 <= v["validity_n"] <= 600:
+                    raise CellError("Validity period: give the number of years / months (1 – 600)")
+                if v["authority"] is not None:
+                    r.authority = v["authority"]
+                if v["act"] is not None:
+                    r.act = v["act"]
+                if kind is not None:
+                    r.validity = kind
+                    if kind not in ("years", "months"):
+                        r.validity_n = None
+                if v["validity_n"] is not None:
+                    r.validity_n = v["validity_n"]
+            _group_rows(ctx, res, "compliance_requirements", cat, existing, v, "category_order", "category",
+                        r, "item_order", "requirement", extra, extra_apply)
+            return key
         order = v["item_order"] if v["item_order"] is not None else \
             (db_session.scalar(select(func.max(ComplianceRequirement.sort_order)).where(ComplianceRequirement.category_id == cat.id)) or 0) + 1
         db_session.add(ComplianceRequirement(
             category_id=cat.id, name=iname, authority=v["authority"] or "", act=v["act"] or "", validity=kind or "",
             validity_n=v["validity_n"] if kind in ("years", "months") else None, sort_order=order,
             is_active=True if v["active"] is None else v["active"]))
-        created = True
-    elif v["active"] is not None and created:
+        res.action = "create"
+        if existing:   # new requirement under an existing category: its order may differ
+            diffs = []
+            _cmp(diffs, "Category order", v["category_order"], cat.sort_order)
+            _offer(ctx, res, "compliance_requirements", diffs,
+                   lambda: setattr(cat, "sort_order", v["category_order"]), [cat], creating=True)
+        return key
+    if existing:
+        _group_rows(ctx, res, "compliance_requirements", cat, existing, v, "category_order", "category")
+        return key
+    if v["active"] is not None and created:
         cat.is_active = v["active"]
     res.action = "create" if created else "unchanged"
     return key
+
+
+def _backdate(v):
+    """-> (typed?, days or None for Unlimited). Blank -> (False, None)."""
+    raw = (v["backdate"] or "").strip().lower()
+    if not raw:
+        return False, None
+    if raw in ("unlimited", "no limit", "any", "none"):
+        return True, None
+    try:
+        f = float(raw)
+        if not f.is_integer() or not 0 <= f <= 3650:
+            raise ValueError
+        return True, int(f)
+    except ValueError:
+        raise CellError(f"Backdate days must be a whole number of days (0 or more) or Unlimited (got '{v['backdate']}')")
+
+
+def _existing_role(ctx, res, role, v):
+    """A Roles row naming a role that exists: compare description, administrator, backdate days and the rights typed
+    (blank right cells are not compared); Update applies them with the rules of Roles & permissions."""
+    res.label = role.name
+    given, backdate = _backdate(v)
+    target_admin = role.is_admin if v["is_admin"] is None else v["is_admin"]
+    cur = set(role.perm_set)
+    if target_admin:
+        target = set(PERMISSIONS)
+    else:
+        yes = {k for k in PERMISSIONS if v.get(f"perm:{k}") is True}
+        no = {k for k in PERMISSIONS if v.get(f"perm:{k}") is False}
+        target = expand_perms((cur | yes) - no)   # rights a right needs come back with it
+    diffs = []
+    _cmp(diffs, "Description", v["description"], role.description, _same_text)
+    _cmp(diffs, "Administrator", v["is_admin"], role.is_admin)
+    if not target_admin:
+        added = [PERMISSION_LABELS[k] for k in PERMISSIONS if k in target - cur]
+        removed = [PERMISSION_LABELS[k] for k in PERMISSIONS if k in cur - target]
+        if added or removed:
+            diffs.append({"field": "Rights", "app": f"{len(cur)} rights",
+                          "excel": " · ".join(p for p in (("adds " + ", ".join(added)) if added else "",
+                                                          ("removes " + ", ".join(removed)) if removed else "") if p)})
+        if given and backdate != role.backdate_days:
+            show = lambda b: "Unlimited" if b is None else str(b)  # noqa: E731
+            diffs.append({"field": "Backdate days", "app": show(role.backdate_days), "excel": show(backdate)})
+
+    def apply():
+        from .routes.admin import _apply_role, _check_role_update
+        data = {"name": role.name, "description": role.description if v["description"] is None else v["description"],
+                "is_admin": target_admin, "perms": sorted(target),
+                "backdate_days": backdate if given else role.backdate_days}
+        _check_role_update(role, data)
+        _apply_role(role, data)
+    _offer(ctx, res, "roles", diffs, apply, [role])
 
 
 def _p_roles(ctx, v, res, seen):
@@ -572,8 +847,10 @@ def _p_roles(ctx, v, res, seen):
     if (dup := seen.get(key)):
         raise CellError(f"Role {name} appears twice (also row {dup})")
     problems = []
-    if db_session.scalar(select(Role).where(_ilike_eq(Role.name, name))) is not None:
-        problems.append(f"Role {name} already exists – bulk upload only adds new roles (change it on Administration → Roles & permissions)")
+    existing = db_session.scalar(select(Role).where(_ilike_eq(Role.name, name)))
+    if existing is not None:
+        _existing_role(ctx, res, existing, v)
+        return key
     is_admin = bool(v["is_admin"])
     chosen = {k for k in PERMISSIONS if v.get(f"perm:{k}")}
     perms = set(PERMISSIONS) if is_admin else expand_perms(chosen)
@@ -587,18 +864,13 @@ def _p_roles(ctx, v, res, seen):
         if missing:
             problems.append("You cannot give rights you do not have yourself: " + ", ".join(missing[:4])
                             + (f" and {len(missing) - 4} more" if len(missing) > 4 else ""))
-    raw = (v["backdate"] or "").strip().lower()
-    backdate = ROLE_BACKDATE_DEFAULT
-    if raw in ("unlimited", "no limit", "any", "none"):
-        backdate = None
-    elif raw:
-        try:
-            f = float(raw)
-            if not f.is_integer() or not 0 <= f <= 3650:
-                raise ValueError
-            backdate = int(f)
-        except ValueError:
-            problems.append(f"Backdate days must be a whole number of days (0 or more) or Unlimited (got '{v['backdate']}')")
+    try:
+        given, backdate = _backdate(v)
+    except CellError as e:
+        problems.extend(e.args)
+        given, backdate = False, None
+    if not given:
+        backdate = ROLE_BACKDATE_DEFAULT
     if problems:
         raise CellError(*problems)
     role = Role(name=name, description=v["description"] or "", is_admin=is_admin, perms=join_perms(perms),
@@ -623,19 +895,77 @@ def _split_codes(text):
     return [c.strip().upper() for c in re.split(r"[,;\n]+", text or "") if c.strip()]
 
 
+def _existing_user(ctx, res, u, v):
+    """A Users row naming an account that exists: compare it (blank cells are not compared; a typed password always
+    counts as a change - passwords cannot be compared); Update applies it with the rules of Administration → Users."""
+    res.label = u.username
+    if u.id != ctx.user.id and not {m.id for m in u.malls} <= ctx.my_ids:
+        res.action = "unchanged"
+        res.warnings.append(f"User {u.username} already exists and has projects that are not yours – skipped")
+        return
+    problems = []
+    role = db_session.scalar(select(Role).where(_ilike_eq(Role.name, v["role"])))
+    if role is None:
+        problems.append(f"Unknown role '{v['role']}' (create it on Roles & permissions first)"
+                        + ctx.failed_row("roles", lambda r: _same_ci(r["name"], v["role"])))
+    if v["email"] and not EMAIL_RE.match(v["email"]):
+        problems.append(f"'{v['email']}' is not a valid email address")
+    malls = None
+    if v["projects"] is not None:
+        codes = _split_codes(v["projects"])
+        found = {m.code.upper(): m for m in db_session.scalars(
+            select(Mall).where(func.upper(Mall.code).in_(codes)))} if codes else {}
+        unknown = [c for c in codes if c not in found]
+        if unknown:
+            problems.append("Unknown project code(s): " + ", ".join(unknown)
+                            + ctx.failed_row("projects", lambda r: r["code"].upper() in unknown))
+        malls = list(found.values())
+    if problems:
+        raise CellError(*problems)
+    diffs = []
+    _cmp(diffs, "Full name", v["full_name"], u.full_name, _same_text)
+    _cmp(diffs, "Email", v["email"], u.email, _same_ci)
+    _cmp(diffs, "Role", role.name, u.role.name if u.role else "", _same_ci)
+    if malls is not None:
+        _cmp(diffs, "Projects", ", ".join(sorted(m.code for m in malls)), ", ".join(sorted(m.code for m in u.malls)))
+    _cmp(diffs, "Active", v["active"], u.is_active)
+    if not v["password"]:
+        _cmp(diffs, "Must change password", v["must_change"], u.must_change_password)
+    else:
+        diffs.append({"field": "Password", "app": "(not shown)", "excel": "new password"})
+
+    def apply():
+        from .routes.admin import _apply_user, _guard_target
+        _guard_target(u)
+        data = {"username": u.username, "full_name": u.full_name if v["full_name"] is None else v["full_name"],
+                "email": u.email if v["email"] is None else v["email"], "role_id": role.id,
+                "is_active": u.is_active if v["active"] is None else v["active"],
+                "mall_ids": [m.id for m in (u.malls if malls is None else malls)]}
+        if v["password"]:
+            data["password"] = v["password"]
+            data["must_change_password"] = True if v["must_change"] is None else v["must_change"]
+        _apply_user(u, data, creating=False)
+        if not v["password"] and v["must_change"] is not None:
+            u.must_change_password = v["must_change"]
+    _offer(ctx, res, "users", diffs, apply, [u])
+
+
 def _p_users(ctx, v, res, seen):
     uname = v["username"].lower()
     res.label = uname
     if (dup := seen.get(uname)):
         raise CellError(f"User {uname} appears twice (also row {dup})")
     problems = []  # report every problem on the row at once
-    if db_session.scalar(select(User).where(func.lower(User.username) == uname)) is not None:
-        problems.append(f"User {uname} already exists – bulk upload only adds new users (change it on Administration → Users)")
+    existing = db_session.scalar(select(User).where(func.lower(User.username) == uname))
+    if existing is not None:
+        _existing_user(ctx, res, existing, v)
+        return uname
     if not USERNAME_RE.match(uname):
         problems.append("Username may use letters, numbers and . _ @ - (2–64 characters)")
     role = db_session.scalar(select(Role).where(_ilike_eq(Role.name, v["role"])))
     if role is None:
-        problems.append(f"Unknown role '{v['role']}' (create it on Roles & permissions first)")
+        problems.append(f"Unknown role '{v['role']}' (create it on Roles & permissions first)"
+                        + ctx.failed_row("roles", lambda r: _same_ci(r["name"], v["role"])))
     elif not ctx.user.is_admin and role.is_admin:
         problems.append(f"Only an administrator can give the administrator role '{role.name}'")
     elif not ctx.user.is_admin and (role.is_admin or not role.perm_set <= ctx.user.perm_set):
@@ -652,7 +982,8 @@ def _p_users(ctx, v, res, seen):
             select(Mall).where(func.upper(Mall.code).in_(codes)))} if codes else {}
         unknown = [c for c in codes if c not in found]
         if unknown:
-            problems.append("Unknown project code(s): " + ", ".join(unknown))
+            problems.append("Unknown project code(s): " + ", ".join(unknown)
+                            + ctx.failed_row("projects", lambda r: r["code"].upper() in unknown))
         others = [m.code for m in found.values() if m.id not in ctx.my_ids]
         if others:
             problems.append("Not your project(s): " + ", ".join(others))
@@ -690,6 +1021,38 @@ def _resolve_item(cat_name, item_name):
     return items[0]
 
 
+def _existing_schedule(ctx, res, s, mall, v):
+    """A PPM row naming a schedule that exists: compare dates, assignee, vendor, checklist and active; Update applies
+    them with the rules of Maintenance → PPM schedules (a date change needs the PPM plan to be open for editing)."""
+    diffs = []
+    _cmp(diffs, "Start date", v["start_date"], s.start_date)
+    _cmp(diffs, "End date", v["end_date"], s.end_date)
+    _cmp(diffs, "Assigned to", v["assignee"], s.assignee.username if s.assignee else "", _same_ci)
+    _cmp(diffs, "Vendor", v["vendor"], s.vendor, _same_text)
+    _cmp(diffs, "Checklist", v["checklist"], s.checklist, _same_text)
+    _cmp(diffs, "Active", v["active"], s.is_active)
+
+    def apply():
+        from .routes.maintenance import _apply_schedule, _plan_lock_check
+        assignee_id = s.assigned_user_id
+        if v["assignee"]:
+            who = db_session.scalar(select(User).where(func.lower(User.username) == v["assignee"].lower()))
+            if who is None:
+                raise CellError(f"User '{v['assignee']}' not found")
+            assignee_id = who.id
+        start = s.start_date if v["start_date"] is None else v["start_date"]
+        end = s.end_date if v["end_date"] is None else v["end_date"]
+        if start != s.start_date or end != s.end_date:
+            _plan_lock_check("changing the dates")
+        _apply_schedule(s, {"frequency": s.frequency, "title": s.title, "start_date": start.isoformat(),
+                            "end_date": end.isoformat() if end else None,
+                            "checklist": s.checklist if v["checklist"] is None else v["checklist"],
+                            "vendor": s.vendor if v["vendor"] is None else v["vendor"],
+                            "assigned_user_id": assignee_id,
+                            "is_active": s.is_active if v["active"] is None else v["active"]}, mall.id)
+    _offer(ctx, res, "ppm", diffs, apply, [s])
+
+
 def _p_ppm(ctx, v, res, seen):
     code = v["project"].upper()
     freq = FREQ_BY_LABEL.get(v["frequency"].lower())
@@ -700,17 +1063,20 @@ def _p_ppm(ctx, v, res, seen):
         raise CellError(f"Duplicate of row {dup}")
     mall = ctx.lookup_mall(code)
     if mall is None:
-        raise CellError(f"Unknown project code '{code}'")
+        raise CellError(f"Unknown project code '{code}'" + ctx.failed_row("projects", lambda r: r["code"].upper() == code))
     ensure_assets(mall.id)  # units of the (possibly just uploaded) equipment allocation
     asset = db_session.scalar(select(Asset).where(Asset.mall_id == mall.id, _ilike_eq(Asset.name, v["asset"])))
     if asset is None:
         raise CellError(f"Asset '{v['asset']}' not found at {code}. Units are named after the equipment allocation, "
-                        f"e.g. 'DG #1' for the first DG - check the name and the number of units allocated")
+                        f"e.g. 'DG #1' for the first DG - check the name and the number of units allocated"
+                        + ctx.failed_row("equipment_alloc", lambda r: r["project"].upper() == code
+                                         and v["asset"].lower().startswith(r["item"].lower())))
     s = db_session.scalars(select(PPMSchedule).where(
         PPMSchedule.asset_id == asset.id, PPMSchedule.frequency == freq,
         func.lower(PPMSchedule.title) == title.lower()).order_by(PPMSchedule.id)).first()
-    if s is not None:
-        raise CellError("This schedule already exists – bulk upload only adds new schedules (change it on Maintenance → PPM schedules)")
+    if s is not None:   # the schedule exists: compare it
+        _existing_schedule(ctx, res, s, mall, v)
+        return key
     creating = True
     assignee = None
     if v["assignee"]:
@@ -740,14 +1106,14 @@ PROCESSORS = {
     "companies": _p_companies,
     "compliance_requirements": _p_requirements,
     "projects": _p_projects,
-    "manpower_master": _master(ServiceCategory, ServicePost, "service", "post", "service_order", "post_order",
-                               "service", "post", "Masters → Manpower master"),
-    "equipment_master": _master(EquipmentCategory, EquipmentItem, "category", "item", "category_order",
-                                "item_order", "category", "equipment", "Masters → Equipment master"),
-    "manpower_alloc": _alloc(ServiceCategory, ServicePost, MallPost, "post_id", "planned_mp", "service", "post",
-                             "Service", "Post", "Planned MP"),
-    "equipment_alloc": _alloc(EquipmentCategory, EquipmentItem, MallEquipment, "item_id", "total_nos", "category",
-                              "item", "Category", "Equipment", "Total Nos"),
+    "manpower_master": _master("manpower_master", ServiceCategory, ServicePost, "service", "post", "service_order",
+                               "post_order", "service", "post"),
+    "equipment_master": _master("equipment_master", EquipmentCategory, EquipmentItem, "category", "item",
+                                "category_order", "item_order", "category", "equipment"),
+    "manpower_alloc": _alloc("manpower_alloc", "manpower_master", ServiceCategory, ServicePost, MallPost, "post_id",
+                             "planned_mp", "service", "post", "Service", "Post", "Planned MP"),
+    "equipment_alloc": _alloc("equipment_alloc", "equipment_master", EquipmentCategory, EquipmentItem, MallEquipment,
+                              "item_id", "total_nos", "category", "item", "Category", "Equipment", "Total Nos"),
     "roles": _p_roles,
     "users": _p_users,
     "ppm": _p_ppm,
@@ -773,9 +1139,10 @@ def sheets_for(user, only=None):
     return [s for s in SHEETS if may_use(user, s.key) and (not only or s.key in only)]
 
 
-def run_import(parsed: dict, user, commit: bool):
-    """Validate (and optionally apply) a parsed workbook. Always rolls back unless commit and error-free."""
-    ctx = Ctx(user)
+def run_import(parsed: dict, user, commit: bool, updates=()):
+    """Validate (and optionally apply) a parsed workbook. Always rolls back unless commit and error-free.
+    `updates`: (sheet key, excel row) of rows matching existing entries that the uploader chose to update."""
+    ctx = Ctx(user, updates)
     for key, entry in parsed.items():
         if not may_use(user, key) and (entry["rows"] or entry["errors"]):
             entry["rows"] = []
@@ -787,7 +1154,7 @@ def run_import(parsed: dict, user, commit: bool):
                 continue
             entry = parsed[spec.key]
             rows_out, seen = [], {}
-            counts = {"create": 0, "update": 0, "remove": 0, "unchanged": 0, "error": 0}
+            counts = {"create": 0, "update": 0, "remove": 0, "unchanged": 0, "differs": 0, "error": 0}
             proc = PROCESSORS[spec.key]
             for row_no, raw in entry["rows"]:
                 res = RowResult(row_no)
@@ -802,6 +1169,8 @@ def run_import(parsed: dict, user, commit: bool):
                         res.errors.extend(str(a) for a in e.args)
                 if res.errors:
                     res.action = "error"
+                    res.can_update = False
+                    ctx.failed.setdefault(spec.key, []).append((row_no, vals))
                     if not res.label:
                         first = next((vals.get(c.key) for c in spec.cols if vals.get(c.key)), "")
                         res.label = str(first)
@@ -915,13 +1284,13 @@ def _instructions(ws, roles, sheets=SHEETS):
     ws["B3"].font = Font(color="6B778C", size=10)
     rules = [
         "Fill only the sheets you need. Sheets you delete or leave empty are ignored.",
-        "Bulk upload only ADDS new entries. A row that matches something that already exists (the 'Matched on' columns) is an error -",
-        "   change existing entries on their own pages (Masters, Users, PPM schedules). The current-data export is a reference copy only.",
+        "New rows are added. A row that matches something that already exists (the 'Matched on' columns) is skipped with a warning;",
+        "   if its values differ, the upload page lists the differences and you choose Update for the rows to change. Blank cells are not compared.",
         "Columns marked * are required.",
-        "Sheets are processed top to bottom, so a project or post added here can be used on later sheets.",
+        "Sheets are processed top to bottom, so a project, post, equipment or role added here can be used on later sheets of the same file.",
         "Every upload is checked first. If any row has an error, nothing is saved - fix and upload again.",
-        "Nothing is changed or deleted in existing data. New posts / equipment / requirements may be added under existing services / categories.",
-        "Passwords are required for every (new) user.",
+        "Existing data is only changed on rows you choose to update; nothing is ever deleted. New posts / equipment / requirements may be added under existing services / categories.",
+        "Passwords are required for every new user. For an existing user, a password is only set if you choose Update for that row.",
     ]
     if "roles" in keys:
         rules += ["Roles: Yes in a right's column gives that right; rights it needs are added too (e.g. Enter footfall gives View footfall).",

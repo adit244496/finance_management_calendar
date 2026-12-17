@@ -93,6 +93,42 @@ def clear_reports():
     return jsonify({"message": f"Deleted {sum(counts.values())} report(s)", "deleted": counts})
 
 
+def _unblock_leftover_tables(targets, keep=None):
+    """Tables still in the database from features that were removed from the app (e.g. the old contracts tables) are
+    not cleared by the reset, but a foreign key of theirs without an ON DELETE rule would stop the reset from deleting
+    rows of `targets` (e.g. contract_posts -> service_posts). Such links are cleared first: set to empty when the column
+    allows it, otherwise the linking rows are deleted. `keep`: {table: ids that stay} (e.g. the administrator doing
+    the reset) - links to those are left alone. Returns {table: rows changed}."""
+    from sqlalchemy import inspect, text
+    from ..db import Base
+    conn = db_session.connection()
+    insp = inspect(conn)
+    q = conn.dialect.identifier_preparer.quote
+    known = set(Base.metadata.tables)
+    out = {}
+    for name in insp.get_table_names():
+        if name in known:
+            continue
+        columns = {c["name"]: c for c in insp.get_columns(name)}
+        for fk in insp.get_foreign_keys(name):
+            rule = str((fk.get("options") or {}).get("ondelete") or "").upper()
+            if fk["referred_table"] not in targets or rule in ("CASCADE", "SET NULL", "SET DEFAULT"):
+                continue
+            cols = fk["constrained_columns"]
+            where = " AND ".join(f"{q(c)} IS NOT NULL" for c in cols)
+            kept = [int(i) for i in (keep or {}).get(fk["referred_table"], ())]
+            if kept and len(cols) == 1:
+                where += f" AND {q(cols[0])} NOT IN ({', '.join(str(i) for i in kept)})"
+            if all(columns[c]["nullable"] for c in cols):
+                sql = f"UPDATE {q(name)} SET " + ", ".join(f"{q(c)} = NULL" for c in cols) + f" WHERE {where}"
+            else:
+                sql = f"DELETE FROM {q(name)} WHERE {where}"
+            n = db_session.execute(text(sql)).rowcount
+            if n:
+                out[name] = out.get(name, 0) + n
+    return out
+
+
 @bp.post("/reset")
 @perm_required("system.manage")
 def full_reset():
@@ -104,7 +140,16 @@ def full_reset():
     me = g.user
     if not has_all_malls(me):
         raise ApiError("Only a user with access to every project can reset the whole system", 403)
+    # every table the reset clears (roles, the audit trail and settings are kept)
+    from ..db import Base
+    cleared = {t for t in Base.metadata.tables
+               if t not in ("roles", "audit_logs", "ai_settings", "ai_usage", "compliance_settings", "entry_alert_settings",
+                            "mail_settings", "notification_rules", "report_schedules", "report_dispatches",
+                            "report_schedule_malls")}
+    leftovers = _unblock_leftover_tables(cleared, keep={"users": [me.id]})
     counts = _delete_reports()
+    if leftovers:
+        counts["old_tables"] = leftovers
     opts = {"synchronize_session": False}
     counts["mall_configuration"] = (db_session.execute(delete(MallPost), execution_options=opts).rowcount
                                     + db_session.execute(delete(MallEquipment), execution_options=opts).rowcount)
@@ -118,7 +163,6 @@ def full_reset():
     import shutil
     from pathlib import Path
     from flask import current_app
-    shutil.rmtree(Path(current_app.config["UPLOAD_DIR"]) / "compliance", ignore_errors=True)  # licence copies
     for model in (Notification, ComplianceReminder, ComplianceTerm, ComplianceDocument, ComplianceContact, ComplianceRoute):
         db_session.execute(delete(model), execution_options=opts)
     counts["compliance_records"] = db_session.execute(delete(ComplianceItem), execution_options=opts).rowcount
@@ -137,6 +181,8 @@ def full_reset():
           entity="system", details={"deleted": counts}, user=me)
     db_session.commit()
     db_session.expire_all()
+    # licence copies: only once the database part has been saved (a failed reset must not lose the files)
+    shutil.rmtree(Path(current_app.config["UPLOAD_DIR"]) / "compliance", ignore_errors=True)
 
     from ..seed import seed_basics
     seed_basics()  # re-create default manpower & equipment masters

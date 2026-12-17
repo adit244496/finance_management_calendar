@@ -4787,7 +4787,7 @@ html.theme-fade *::after {
 
 .bulk-totals {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
   gap: 10px;
   margin-bottom: 14px;
 }
@@ -4994,6 +4994,79 @@ html.theme-fade *::after {
 .change-chip.is-warn {
   background: var(--warning-soft);
   color: var(--warning-ink);
+}
+
+/* rows that match an existing entry: warnings, the differences and the Update button */
+.act-differs {
+  color: var(--violet-ink);
+}
+
+.act-badge.act-differs {
+  background: var(--violet-soft);
+}
+
+.bulk-warnings {
+  list-style: none;
+  margin: 0 0 4px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--warning-ink);
+  font-size: 12.5px;
+}
+
+.bulk-warnings li {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.bulk-warnings svg {
+  margin-top: 2px;
+  flex: none;
+}
+
+.bulk-diff {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.bulk-diff-table {
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.bulk-table .bulk-diff-table th {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted);
+  text-align: left;
+  padding: 2px 14px 2px 0;
+  text-transform: none;
+  letter-spacing: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
+.bulk-table .bulk-diff-table td {
+  padding: 2px 14px 2px 0;
+  border: 0;
+  vertical-align: top;
+  max-width: 340px;
+  overflow-wrap: anywhere;
+  background: none;
+}
+
+.bulk-choose-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .bulk-empty {

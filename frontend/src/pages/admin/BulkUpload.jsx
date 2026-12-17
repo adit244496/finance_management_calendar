@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { ArrowRight, BookOpen, Download, FileDown, KeyRound, RefreshCw, Table2, UploadCloud } from 'lucide-react'
+import { AlertTriangle, ArrowRight, BookOpen, Check, Download, FileDown, KeyRound, RefreshCw, Table2, UploadCloud } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Alert, ErrorBox, PageHeader, Spinner } from '../../components/ui'
 import { apiDownload, apiForm } from '../../lib/api'
@@ -12,8 +12,10 @@ const ACTIONS = {
   update: { label: 'Update', cls: 'act-update' },
   remove: { label: 'Remove', cls: 'act-remove' },
   unchanged: { label: 'No change', cls: 'act-same' },
+  differs: { label: 'Differs', cls: 'act-differs' },
   error: { label: 'Error', cls: 'act-error' },
 }
+const TOTAL_LABELS = { create: 'New', update: 'Updated', remove: 'Removed', unchanged: 'Unchanged', differs: 'Differs (kept)', error: 'Errors' }
 const LINKS = {
   segments: '/admin/segments', companies: '/admin/companies', compliance_requirements: '/admin/compliance-requirements',
   projects: '/admin/malls', manpower_master: '/admin/manpower-master', equipment_master: '/admin/equipment-master',
@@ -23,15 +25,15 @@ const LINKS = {
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
 
 function Totals({ result }) {
-  const t = { create: 0, update: 0, remove: 0, unchanged: 0, error: 0 }
-  for (const s of result.sheets) for (const k of Object.keys(t)) t[k] += s.counts[k]
+  const t = { create: 0, update: 0, remove: 0, unchanged: 0, differs: 0, error: 0 }
+  for (const s of result.sheets) for (const k of Object.keys(t)) t[k] += s.counts[k] || 0
   t.error += result.sheets.reduce((n, s) => n + s.sheet_errors.length, 0)
   return (
     <div className="bulk-totals">
-      {Object.entries(ACTIONS).map(([k, a]) => (
+      {Object.entries(ACTIONS).filter(([k]) => k !== 'remove' || t.remove).map(([k, a]) => (
         <div key={k} className={`bulk-total ${a.cls} ${t[k] ? '' : 'is-zero'}`}>
           <span className="bulk-total-n">{t[k]}</span>
-          <span className="bulk-total-l">{k === 'unchanged' ? 'Unchanged' : k === 'error' ? 'Errors' : k === 'create' ? 'New' : k === 'update' ? 'Updated' : 'Removed'}</span>
+          <span className="bulk-total-l">{TOTAL_LABELS[k]}</span>
         </div>
       ))}
     </div>
@@ -39,7 +41,7 @@ function Totals({ result }) {
 }
 
 function SheetCounts({ s }) {
-  const parts = [['create', 'new'], ['update', 'updated'], ['remove', 'removed'], ['unchanged', 'unchanged'], ['error', 'error']]
+  const parts = [['create', 'new'], ['update', 'updated'], ['remove', 'removed'], ['unchanged', 'unchanged'], ['differs', 'differ'], ['error', 'error']]
   return (
     <span className="sheet-counts">
       {parts.filter(([k]) => s.counts[k]).map(([k, w]) => <span key={k} className={ACTIONS[k].cls}>{s.counts[k]} {k === 'error' && s.counts[k] !== 1 ? 'errors' : w}</span>)}
@@ -48,10 +50,37 @@ function SheetCounts({ s }) {
   )
 }
 
-function ResultTable({ sheet, filter }) {
-  const rows = sheet.rows.filter((r) => (filter === 'all' ? true : filter === 'errors' ? r.action === 'error' : r.action !== 'unchanged'))
+// a row that matches an existing entry with other values: the app keeps its values unless Update is chosen
+const hasDiffs = (r) => r.diffs?.length > 0
+const pick = (filter) => (r) => (filter === 'all' ? true : filter === 'errors' ? r.action === 'error'
+  : filter === 'differs' ? hasDiffs(r) : r.action !== 'unchanged')
+
+function DiffList({ row, sheetKey, chosen, onToggle, busy, done }) {
+  const on = chosen.has(`${sheetKey}:${row.row}`)
+  return (
+    <div className="bulk-diff">
+      <table className="bulk-diff-table">
+        <thead><tr><th>Column</th><th>In the app</th><th>In Excel</th></tr></thead>
+        <tbody>
+          {row.diffs.map((d) => (
+            <tr key={d.field}><td>{d.field}</td><td className="muted">{d.app}</td><td className="strong">{d.excel}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      {!done && (on || (row.action !== 'error' && row.can_update)) && (
+        <button type="button" className={`btn btn-sm ${on ? 'btn-primary' : ''}`} disabled={busy} onClick={() => onToggle(sheetKey, row.row)}
+          title={on ? 'Click to keep the values in the app instead' : 'Change the app to the values in Excel when you import'}>
+          {on ? <><Check size={14} aria-hidden /> Will update · keep app values</> : 'Update'}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function ResultTable({ sheet, filter, chosen, onToggle, busy, done }) {
+  const rows = sheet.rows.filter(pick(filter))
   if (!rows.length && !sheet.sheet_errors.length) {
-    return <div className="bulk-empty muted">{filter === 'errors' ? 'No errors on this sheet.' : filter === 'changes' ? 'No changes on this sheet.' : 'No rows.'}</div>
+    return <div className="bulk-empty muted">{filter === 'errors' ? 'No errors on this sheet.' : filter === 'changes' ? 'No changes on this sheet.' : filter === 'differs' ? 'No differences on this sheet.' : 'No rows.'}</div>
   }
   return (
     <div className="table-scroll">
@@ -67,16 +96,20 @@ function ResultTable({ sheet, filter }) {
                 <td className="strong">{r.label || '—'}</td>
                 <td>
                   {r.errors.length > 0 && <ul className="bulk-errors">{r.errors.map((e) => <li key={e}>{e}</li>)}</ul>}
+                  {r.warnings?.length > 0 && (
+                    <ul className="bulk-warnings">{r.warnings.map((w) => <li key={w}><AlertTriangle size={13} aria-hidden /> {w}</li>)}</ul>
+                  )}
+                  {hasDiffs(r) && !(done && r.action === 'update') && <DiffList row={r} sheetKey={sheet.key} chosen={chosen} onToggle={onToggle} busy={busy} done={done} />}
                   {r.changes.length > 0 && (
                     <span className="bulk-changes">
-                      {r.changes.map((c) => (
+                      {r.changes.filter((c) => done || !hasDiffs(r) || c === 'password reset').map((c) => (
                         <span key={c} className={`change-chip ${c === 'password reset' ? 'is-warn' : ''}`}>
                           {c === 'password reset' && <KeyRound size={12} aria-hidden />}{c}
                         </span>
                       ))}
                     </span>
                   )}
-                  {r.action === 'create' && <span className="muted small">Will be created</span>}
+                  {r.action === 'create' && <span className="muted small">{done ? 'Created' : 'Will be created'}</span>}
                   {r.action === 'remove' && <span className="muted small">Allocation will be removed</span>}
                 </td>
               </tr>
@@ -94,7 +127,7 @@ function SheetGuide({ sheets }) {
     <section className="card">
       <div className="card-head">
         <h3><BookOpen size={17} aria-hidden /> Sheet guide</h3>
-        <span className="muted small">Processed top to bottom - later sheets can use projects, posts and users added above them.</span>
+        <span className="muted small">Processed top to bottom - later sheets can use projects, posts, equipment, roles and users added above them.</span>
       </div>
       <div className="guide-list">
         {sheets.map((s, i) => (
@@ -145,6 +178,8 @@ export default function BulkUpload() {
   const [tab, setTab] = useState(null)
   const [filter, setFilter] = useState('changes')
   const [downloading, setDownloading] = useState('')
+  const [chosen, setChosen] = useState(() => new Set())   // 'sheet:row' of differing rows to update
+  const [rechecking, setRechecking] = useState(false)
 
   const download = async (withData) => {
     setDownloading(withData ? 'data' : 'blank')
@@ -159,12 +194,37 @@ export default function BulkUpload() {
     }
   }
 
-  const send = async (f, step) => {
+  const send = async (f, step, upd = chosen) => {
     const fd = new FormData()
     fd.append('file', f)
     fd.append('mode', step)   // validate | import
     if (mode) fd.append('only', mode)   // users / roles page: only that sheet
+    fd.append('updates', JSON.stringify([...upd].map((k) => { const i = k.lastIndexOf(':'); return [k.slice(0, i), Number(k.slice(i + 1))] })))
     return apiForm('/admin/bulk/import', fd)
+  }
+
+  // choosing Update (or keeping the app's values) re-checks the file, so the result shows exactly what will be saved
+  const recheck = async (next) => {
+    setChosen(next)
+    setRechecking(true)
+    try {
+      setResult(await send(file, 'validate', next))
+    } catch (e) {
+      setError(e)
+    } finally {
+      setRechecking(false)
+    }
+  }
+  const toggle = (sheetKey, row) => {
+    const k = `${sheetKey}:${row}`
+    const next = new Set(chosen)
+    if (next.has(k)) next.delete(k); else next.add(k)
+    recheck(next)
+  }
+  const chooseAll = (s, on) => {
+    const next = new Set(chosen)
+    for (const r of s.rows) if (hasDiffs(r) && (r.can_update || !on)) { if (on) next.add(`${s.key}:${r.row}`); else next.delete(`${s.key}:${r.row}`) }
+    recheck(next)
   }
 
   const check = async (f) => {
@@ -174,11 +234,12 @@ export default function BulkUpload() {
     setResult(null)
     setError(null)
     setStage('checking')
+    setChosen(new Set())
     try {
-      const r = await send(f, 'validate')
+      const r = await send(f, 'validate', new Set())
       setResult(r)
       const firstErr = r.sheets.find((s) => s.counts.error || s.sheet_errors.length)
-      setTab((firstErr || r.sheets.find((s) => s.counts.create + s.counts.update + s.counts.remove) || r.sheets[0])?.key)
+      setTab((firstErr || r.sheets.find((s) => s.counts.create + s.counts.update + s.counts.remove + (s.counts.differs || 0)) || r.sheets[0])?.key)
       setFilter(r.errors ? 'errors' : 'changes')
       setStage('checked')
     } catch (e) {
@@ -207,12 +268,15 @@ export default function BulkUpload() {
   }
 
   const reset = () => {
-    setFile(null); setResult(null); setError(null); setStage('idle')
+    setFile(null); setResult(null); setError(null); setStage('idle'); setChosen(new Set())
     if (inputRef.current) inputRef.current.value = ''
   }
 
   const sheet = useMemo(() => result?.sheets.find((s) => s.key === tab) || result?.sheets[0], [result, tab])
   const pwResets = result ? result.sheets.flatMap((s) => s.rows).filter((r) => r.changes.includes('password reset')).length : 0
+  const differing = result ? result.sheets.flatMap((s) => s.rows).filter((r) => hasDiffs(r) && !r.selected).length : 0
+  const sheetDiffs = sheet ? sheet.rows.filter((r) => hasDiffs(r) && r.can_update) : []
+  const sheetChosen = sheetDiffs.filter((r) => chosen.has(`${sheet.key}:${r.row}`)).length
 
   return (
     <>
@@ -221,7 +285,7 @@ export default function BulkUpload() {
           <Link className="btn" to="/admin/users">Back to Users</Link>
         </PageHeader>
       ) : rolesOnly ? (
-        <PageHeader eyebrow="Administration" title="Bulk upload roles" subtitle="Create many roles and their rights from one Excel file">
+        <PageHeader eyebrow="Administration" title="Bulk upload roles" subtitle="Create many roles and their rights from one Excel file, or update existing ones">
           <Link className="btn" to="/admin/roles">Back to Roles &amp; permissions</Link>
         </PageHeader>
       ) : (
@@ -245,14 +309,14 @@ export default function BulkUpload() {
                 {downloading === 'data' ? <span className="spinner" /> : <Download size={16} />} Export current data
               </button>
             </div>
-            <p className="muted small">Export current data is a reference / backup copy – rows that already exist cannot be uploaded again.</p>
+            <p className="muted small">Export current data gives the same workbook filled with what exists – change values in it and upload it back, or add new rows.</p>
           </div>
         </section>
         <section className="card bulk-step">
           <span className="step-n">2</span>
           <div className="step-body">
             <h3>Fill in the sheets</h3>
-            <p className="muted">Bulk upload <strong>only adds new entries</strong>. A row that matches something that already exists is refused – change existing entries on their own pages. New posts, equipment or requirements can be added under existing services / categories.</p>
+            <p className="muted">New rows are added. A row that <strong>already exists</strong> is skipped with a warning; if its values differ you see the differences and choose <strong>Update</strong> for the rows to change. Blank cells are not compared, and sheets can use what earlier sheets add (e.g. a new post on Manpower master, allocated on Manpower allocation).</p>
             <div className="sheet-chips">
               {(guide.data || []).map((s) => <span key={s.key} className="sheet-chip"><Table2 size={13} aria-hidden /> {s.title}</span>)}
             </div>
@@ -290,7 +354,7 @@ export default function BulkUpload() {
         <section className="card bulk-result">
           <div className="bulk-result-head">
             <div className="bulk-result-title">
-              <h2>{stage === 'done' ? 'Import complete' : result.errors ? 'Problems found' : result.changes ? 'Ready to import' : 'Nothing to change'}</h2>
+              <h2>{stage === 'done' ? 'Import complete' : result.errors ? 'Problems found' : result.changes ? 'Ready to import' : differing ? 'Nothing to change yet' : 'Nothing to change'}</h2>
               <div className="muted small">{result.filename} · sheets found: {result.recognised.join(', ')}</div>
             </div>
             <div className="bulk-result-actions">
@@ -298,7 +362,7 @@ export default function BulkUpload() {
                 ? <button className="btn" onClick={reset}><RefreshCw size={15} /> Upload another file</button>
                 : <>
                   <button className="btn btn-ghost" onClick={reset}>Cancel</button>
-                  <button className="btn btn-primary" onClick={doImport} disabled={stage === 'importing'}>
+                  <button className="btn btn-primary" onClick={doImport} disabled={stage === 'importing' || rechecking}>
                     {stage === 'importing' ? <><span className="spinner spinner-light" /> Importing…</> : <>Import {plural(result.changes, 'change')} <ArrowRight size={15} /></>}
                   </button>
                 </>}
@@ -311,7 +375,10 @@ export default function BulkUpload() {
           {stage !== 'done' && result.errors > 0 && (
             <Alert type="error">{plural(result.errors, 'problem')} found. <strong>Nothing has been saved.</strong> Fix the rows listed below in Excel (row numbers match the sheet) and upload the file again.</Alert>
           )}
-          {stage !== 'done' && !result.errors && !result.changes && <Alert type="info">Everything in this file already matches the system.</Alert>}
+          {stage !== 'done' && !result.errors && !result.changes && !differing && <Alert type="info">Everything in this file already matches the system.</Alert>}
+          {stage !== 'done' && differing > 0 && (
+            <Alert type="warning">{plural(differing, 'row')} already {differing === 1 ? 'exists' : 'exist'} in the app with different values. The app keeps its values unless you click <strong>Update</strong> on a row (see the Differences filter).</Alert>
+          )}
           {stage !== 'done' && pwResets > 0 && (
             <Alert type="warning">This file resets the password of {plural(pwResets, 'existing user')}. Clear the Password cells of existing users if that is not intended.</Alert>
           )}
@@ -329,13 +396,20 @@ export default function BulkUpload() {
 
           <div className="bulk-toolbar">
             <div className="seg" role="radiogroup" aria-label="Show rows">
-              {[['changes', 'Changes'], ['errors', 'Errors'], ['all', 'All rows']].map(([k, l]) => (
+              {[['changes', 'Changes'], ['differs', 'Differences'], ['errors', 'Errors'], ['all', 'All rows']].map(([k, l]) => (
                 <button key={k} role="radio" aria-checked={filter === k} className={filter === k ? 'active' : ''} onClick={() => setFilter(k)}>{l}</button>
               ))}
             </div>
+            {stage !== 'done' && sheetDiffs.length > 0 && (
+              <span className="bulk-choose-all">
+                {rechecking && <span className="spinner" aria-label="Re-checking" />}
+                {sheetChosen < sheetDiffs.length && <button className="btn btn-sm" disabled={rechecking} onClick={() => chooseAll(sheet, true)}>Update all {sheetDiffs.length} on this sheet</button>}
+                {sheetChosen > 0 && <button className="btn btn-sm btn-ghost" disabled={rechecking} onClick={() => chooseAll(sheet, false)}>Keep app values for all</button>}
+              </span>
+            )}
             {stage === 'done' && LINKS[sheet.key] && <Link className="btn btn-sm" to={LINKS[sheet.key]}>Open {sheet.title} <ArrowRight size={14} /></Link>}
           </div>
-          <ResultTable sheet={sheet} filter={filter} />
+          <ResultTable sheet={sheet} filter={filter} chosen={chosen} onToggle={toggle} busy={rechecking || stage === 'importing'} done={stage === 'done'} />
         </section>
       )}
 

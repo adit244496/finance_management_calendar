@@ -4,6 +4,7 @@
 'Users' right alone: the Users sheet only (?only=users - the Users page's "Bulk upload users").
 'Roles & permissions' right alone: the Roles sheet only (?only=roles - the Roles page's "Bulk upload roles")."""
 import io
+import json
 
 from flask import Blueprint, g, jsonify, request, send_file
 
@@ -73,7 +74,11 @@ def import_file():
     if not parsed:
         names = [s.title for s in SHEETS if not only or s.key in only]
         raise ApiError("No recognised sheets in this file. Sheet names must match the template: " + ", ".join(names))
-    result = run_import(parsed, g.user, commit)
+    try:   # rows matching existing entries that the uploader chose to update: [["users", 7], ...]
+        updates = {(str(k), int(r)) for k, r in json.loads(request.form.get("updates") or "[]")}
+    except (ValueError, TypeError):
+        raise ApiError("The list of rows to update could not be read - upload the file again")
+    result = run_import(parsed, g.user, commit, updates)
     result["filename"] = f.filename
     if result["applied"]:
         tot = {k: sum(s["counts"][k] for s in result["sheets"]) for k in ("create", "update", "remove")}

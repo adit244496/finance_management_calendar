@@ -18,9 +18,8 @@ venv/
 
 # Node
 frontend/node_modules/
-frontend/dist/
 
-# Build / packaging output (frontend/dist is kept on purpose: the server can run without Node)
+# Build / packaging output 
 finance_management_calendar.tar.gz
 
 # Editors / OS
@@ -28,3 +27,5 @@ finance_management_calendar.tar.gz
 .idea/
 Thumbs.db
 .DS_Store
+
+frontend/dist/
