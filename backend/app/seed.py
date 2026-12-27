@@ -188,5 +188,10 @@ def seed_basics():
     _seed_master(EquipmentCategory, EquipmentItem, EQUIPMENT_MASTER)
     from .segments import ensure_segments
     ensure_segments()  # segment master (Malls, Business Parks …) + any segment projects already use
+    from .assets import clear_auto_ppm_titles
+    cleared = clear_auto_ppm_titles()  # PPM Title = actual asset name: drop old auto-made schedule names
+    if cleared:
+        log.warning("PPM schedules: cleared %d auto-made Title(s) such as 'Quarterly HRW PPM' (Title now holds the "
+                    "actual asset name)", cleared)
     db_session.commit()
     return admin_msg

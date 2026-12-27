@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Building2, CalendarClock, ChevronLeft, ChevronRight, CircleCheck, Download, Pencil, Printer } from 'lucide-react'
 import { COLORS, ChartCard } from '../../components/Charts'
-import { Empty, ErrorBox, Kpi, Meter, Spinner } from '../../components/ui'
+import { Empty, ErrorBox, Kpi, Meter, Spinner, UnitsInfo } from '../../components/ui'
 import { useApp } from '../../lib/context'
 import {
   addDaysISO, downloadCSV, fmtDate, fmtDateTime, fmtDay, fmtNum, fmtPct, fromISO, groupByCategory, todayISO,
@@ -205,7 +205,7 @@ function StatusOnDate({ selection, scopeLabel, sp, setParam }) {
                 return (
                   <tr key={r.item_id} className={r.unserviceable ? 'row-us' : ''}>
                     {i === 0 && <th rowSpan={g.rows.length} className="cat-cell">{g.category}</th>}
-                    <td>{r.item}</td>
+                    <td>{r.item}<UnitsInfo item={r.item} units={r.units} /></td>
                     <td className="num strong">{r.total_nos}</td>
                     <td className="num">{r.serviceable}</td>
                     <td className={`num ${r.unserviceable ? 'text-critical strong' : 'muted'}`}>{r.unserviceable}</td>
@@ -321,7 +321,7 @@ function HistoryView({ selection, scopeLabel, sp, setParam }) {
                     {groups.map((g) => g.rows.map((r, i) => (
                       <tr key={r.item_id}>
                         {i === 0 && <th rowSpan={g.rows.length} className="cat-cell">{g.category}</th>}
-                        <td className="nowrap">{r.item}</td>
+                        <td className="nowrap">{r.item}<UnitsInfo item={r.item} units={r.units} /></td>
                         <td className="num muted">{r.total_nos}</td>
                         {r.cells.map((c, ci) => (
                           <td key={ci} className="hm-td" title={`${data.days[ci]}: ${c == null ? 'no report' : c ? `${c} U/S` : 'serviceable'}`}>
@@ -476,7 +476,7 @@ function PeriodView({ selection, scopeLabel, sp, setParam }) {
                         {groups.map((g) => g.rows.map((r, ri) => (
                           <tr key={r.item_id}>
                             {ri === 0 && <th rowSpan={g.rows.length} className="cat-cell ep-cat">{g.category}</th>}
-                            <td className="nowrap strong ep-item">{r.item}</td>
+                            <td className="nowrap strong ep-item">{r.item}<UnitsInfo item={r.item} units={r.units} /></td>
                             {r.cells.map((c, i) => {
                               const col = data.columns[i]
                               if (!c) return <td key={i} colSpan={3} className={`ep-first ep-empty ${col.future ? 'ep-future' : 'no-data'}`} title={tip(c, col)} />

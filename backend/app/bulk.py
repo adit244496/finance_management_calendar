@@ -191,13 +191,13 @@ SHEETS = [
             help="Yes (default): the user must choose a new password at first sign-in."),
     ]),
     Sheet("ppm", "PPM schedules", "Planned preventive maintenance for each asset.",
-          "Project code + Asset name + Frequency + Title", [
+          "Project code + Asset name + Frequency", [
         Col("Project code", "project", True, width=13, maxlen=32),
         Col("Asset name", "asset", True, width=22, maxlen=96,
             help="Unit name made from the equipment allocation: equipment name + #number, e.g. 'DG #1'."),
         Col("Frequency", "frequency", True, kind="choice", width=13, choices=tuple(FREQ_LABELS.values()),
             help="Weekly, Monthly, Quarterly, Half-yearly or Yearly."),
-        Col("Title", "title", width=24, help="Optional, e.g. 'Monthly DG service'. Lets one asset have two schedules of the same frequency."),
+        Col("Title", "title", width=24, help="Optional: the actual name of the asset, e.g. 'Cummins 500 kVA'. Shown behind the i icon on the PPM year planner, PPM schedules, equipment entry sheet and equipment report. Jobs are named by frequency, e.g. 'Monthly PPM'."),
         Col("Start date", "start_date", kind="date", width=12, help="Required for new schedules."),
         Col("End date", "end_date", kind="date", width=12),
         Col("Assigned to", "assignee", kind="text", width=16, maxlen=64,
@@ -1022,9 +1022,11 @@ def _resolve_item(cat_name, item_name):
 
 
 def _existing_schedule(ctx, res, s, mall, v):
-    """A PPM row naming a schedule that exists: compare dates, assignee, vendor, checklist and active; Update applies
-    them with the rules of Maintenance → PPM schedules (a date change needs the PPM plan to be open for editing)."""
+    """A PPM row naming a schedule that exists: compare Title (actual asset name), dates, assignee, vendor, checklist
+    and active; Update applies them with the rules of Maintenance → PPM schedules (a date change needs the PPM plan
+    to be open for editing)."""
     diffs = []
+    _cmp(diffs, "Title", v["title"], s.title, _same_text)
     _cmp(diffs, "Start date", v["start_date"], s.start_date)
     _cmp(diffs, "End date", v["end_date"], s.end_date)
     _cmp(diffs, "Assigned to", v["assignee"], s.assignee.username if s.assignee else "", _same_ci)
@@ -1044,7 +1046,8 @@ def _existing_schedule(ctx, res, s, mall, v):
         end = s.end_date if v["end_date"] is None else v["end_date"]
         if start != s.start_date or end != s.end_date:
             _plan_lock_check("changing the dates")
-        _apply_schedule(s, {"frequency": s.frequency, "title": s.title, "start_date": start.isoformat(),
+        _apply_schedule(s, {"frequency": s.frequency, "title": s.title if v["title"] is None else v["title"],
+                            "start_date": start.isoformat(),
                             "end_date": end.isoformat() if end else None,
                             "checklist": s.checklist if v["checklist"] is None else v["checklist"],
                             "vendor": s.vendor if v["vendor"] is None else v["vendor"],
@@ -1071,10 +1074,19 @@ def _p_ppm(ctx, v, res, seen):
                         f"e.g. 'DG #1' for the first DG - check the name and the number of units allocated"
                         + ctx.failed_row("equipment_alloc", lambda r: r["project"].upper() == code
                                          and v["asset"].lower().startswith(r["item"].lower())))
-    s = db_session.scalars(select(PPMSchedule).where(
-        PPMSchedule.asset_id == asset.id, PPMSchedule.frequency == freq,
-        func.lower(PPMSchedule.title) == title.lower()).order_by(PPMSchedule.id)).first()
+    # matched on project + asset + frequency; the Title (actual asset name) is compared like any other value.
+    # An asset with several schedules of this frequency: the one with the same Title.
+    cands = db_session.scalars(select(PPMSchedule).where(
+        PPMSchedule.asset_id == asset.id, PPMSchedule.frequency == freq).order_by(PPMSchedule.id)).all()
+    same = [c for c in cands if (c.title or "").strip().lower() == title.strip().lower()]
+    s = same[0] if same else cands[0] if len(cands) == 1 else None
+    if s is None and len(cands) > 1:
+        raise CellError(f"{v['asset']} has {len(cands)} {FREQ_LABELS[freq].lower()} schedules - put the Title of the "
+                        f"one to change ({', '.join(repr(c.title) for c in cands if c.title) or 'they have no Title'})")
+    if s is not None and (taken := seen.get(("schedule", s.id))):
+        raise CellError(f"Row {taken} already changes this {FREQ_LABELS[freq].lower()} schedule of {v['asset']}")
     if s is not None:   # the schedule exists: compare it
+        seen[("schedule", s.id)] = res.row
         _existing_schedule(ctx, res, s, mall, v)
         return key
     creating = True

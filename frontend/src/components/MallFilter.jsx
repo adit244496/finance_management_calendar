@@ -34,7 +34,11 @@ export default function MallFilter({ selection }) {
   const { data: order } = useFetch('/segments')
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
+  // "All projects" unticked: every box shows empty while you tick the ones you want. Nothing changes on the page
+  // until the first project is ticked; closing the list with nothing ticked keeps All projects.
+  const [none, setNone] = useState(false)
   const ref = useRef(null)
+  useEffect(() => { if (!open) setNone(false) }, [open])
   useEffect(() => {
     if (!open) return undefined
     const close = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false)
@@ -44,7 +48,7 @@ export default function MallFilter({ selection }) {
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
   }, [open])
 
-  const chosen = new Set(ids)
+  const chosen = new Set(none ? [] : ids)
   const groups = useMemo(() => {
     const g = {}
     malls.forEach((m) => { (g[m.segment || 'Malls'] ||= []).push(m) })
@@ -67,11 +71,13 @@ export default function MallFilter({ selection }) {
   })()
 
   const toggle = (list, on) => {
-    const next = new Set(ids)
+    const next = new Set(none ? [] : ids)
     list.forEach((m) => (on ? next.add(m.id) : next.delete(m.id)))
     if (!next.size) return // keep at least one project
+    setNone(false)
     setIds([...next])
   }
+  const only = (list) => { setNone(false); setIds(list.map((m) => m.id)) }
 
   if (malls.length < 2) return null
   return (
@@ -89,7 +95,8 @@ export default function MallFilter({ selection }) {
             </label>
           )}
           <label className="mf-row mf-all">
-            <input type="checkbox" checked={all} onChange={() => setIds(malls.map((m) => m.id))} />
+            <input type="checkbox" checked={all && !none}
+              onChange={() => { if (all && !none) setNone(true); else { setNone(false); setIds(malls.map((m) => m.id)) } }} />
             <span>All projects</span><span className="mf-n">{malls.length}</span>
           </label>
           <div className="mf-list">
@@ -104,7 +111,7 @@ export default function MallFilter({ selection }) {
                       <span>{seg}</span>
                     </label>
                     <span className="mf-n">{on}/{ms.length}</span>
-                    <button type="button" className="mf-only" onClick={() => setIds(ms.map((m) => m.id))}>only</button>
+                    <button type="button" className="mf-only" onClick={() => only(ms)}>only</button>
                   </div>
                   {ms.map((m) => (
                     <div key={m.id} className="mf-row mf-mall">
@@ -112,7 +119,7 @@ export default function MallFilter({ selection }) {
                         <input type="checkbox" checked={chosen.has(m.id)} onChange={(e) => toggle([m], e.target.checked)} />
                         <span><strong>{m.code}</strong> <span className="muted">{m.name}</span></span>
                       </label>
-                      <button type="button" className="mf-only" onClick={() => setIds([m.id])}>only</button>
+                      <button type="button" className="mf-only" onClick={() => only([m])}>only</button>
                     </div>
                   ))}
                 </div>
@@ -121,7 +128,7 @@ export default function MallFilter({ selection }) {
             {!shown.length && <div className="muted mf-empty">No project matches “{q}”.</div>}
           </div>
           <div className="mf-foot">
-            <span className="muted">{all ? 'Showing every project' : `${ids.length} of ${malls.length} selected`}</span>
+            <span className={none ? 'text-warning' : 'muted'}>{none ? 'Tick at least one project' : all ? 'Showing every project' : `${ids.length} of ${malls.length} selected`}</span>
             <button type="button" className="btn btn-sm btn-primary" onClick={() => setOpen(false)}><Check size={14} /> Done</button>
           </div>
         </div>

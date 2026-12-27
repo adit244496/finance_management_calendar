@@ -234,3 +234,30 @@ def _add_missing_indexes(skip=frozenset()):
                 index.create(_engine)
                 added.append(f"index {index.name}")
     return added
+
+
+def leftover_links(target_table: str, ids) -> list:
+    """Rows in tables left over from features no longer in the app (e.g. the old contracts tables) that point to
+    `ids` of `target_table` through a foreign key WITHOUT an ON DELETE rule - they would make the database refuse
+    the delete. Returns [(table, rows)]; empty when nothing blocks."""
+    ids = [int(i) for i in ids]
+    if not ids:
+        return []
+    conn = db_session.connection()
+    insp = inspect(conn)
+    q = conn.dialect.identifier_preparer.quote
+    known = set(Base.metadata.tables)
+    out = []
+    for name in insp.get_table_names():
+        if name in known:
+            continue
+        for fk in insp.get_foreign_keys(name):
+            rule = str((fk.get("options") or {}).get("ondelete") or "").upper()
+            cols = fk["constrained_columns"]
+            if fk["referred_table"] != target_table or rule in ("CASCADE", "SET NULL", "SET DEFAULT") or len(cols) != 1:
+                continue
+            n = db_session.execute(text(f"SELECT COUNT(*) FROM {q(name)} WHERE {q(cols[0])} IN "
+                                        f"({', '.join(str(i) for i in ids)})")).scalar()
+            if n:
+                out.append((name, n))
+    return out

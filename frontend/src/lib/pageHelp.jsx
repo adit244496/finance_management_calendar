@@ -12,7 +12,7 @@ const SHEETS = <><b>Download sheet</b> gives an Excel copy of the ticked days to
 const DRAFT = <>Typed figures are kept as a draft in this browser if you leave the page or the power goes – you are offered <b>Restore</b> next time.</>
 const ENTER_EDIT = <><b>Enter</b> opens the ticked days that are not filled (or half filled); <b>Edit</b> opens the days already filled. The button shows how many days it will open.</>
 const STRIP = <>The live strip under the menu shows today's state for each project – F footfall, M manpower, E equipment (green done, amber not filled, violet half filled). Click a letter to open that form.</>
-const REPORT_FILTER = <>Choose the projects in the project filter (all, a segment, or single projects) and the range – Yesterday, Last 7 days, This month … or From–To up to one year.</>
+const REPORT_FILTER = <>Choose the projects in the project filter (all, a segment, or single projects – untick <b>All projects</b> to start from none, or use <b>only</b>) and the range – Yesterday, Last 7 days, This month … or From–To up to one year.</>
 
 export const PAGE_HELP = [
   {
@@ -76,6 +76,7 @@ export const PAGE_HELP = [
       <>Rows you leave blank stay blank (never saved as 0). Save warns when equipment is left blank – that day then shows as half filled. A row you start needs Total No's, S and U/S.</>,
       <><b>Show only unserviceable</b> hides the working equipment. The reasons and target dates of what is down are listed under the sheet.</>,
       <>NA = the equipment is not set up for this project.</>,
+      <>The <b>i</b> beside an equipment lists its units with their actual names (the Title of their PPM schedules), one per line.</>,
       KEYS, LOCK, SHEETS, DRAFT,
     ],
     terms: ['DSR', 'total_nos', 'serviceable', 'unserviceable', 'us_from', 'target_date', 'na', 'half_filled', 'backdating'],
@@ -99,11 +100,11 @@ export const PAGE_HELP = [
   {
     path: '/compare', title: 'Project comparison',
     steps: [
-      <>Choose the projects and the period to compare.</>,
+      <>Choose the projects and the period to compare: click a segment (e.g. <b>Malls</b>) to add all its projects – click it again to remove them – or open its list (▾) to tick single projects. <b>Selected</b> shows each chosen project in its chart colour; × removes it.</>,
       <>Read the side-by-side table and the charts for each module.</>,
       <>Switch a trend to “indexed” to compare projects of different size by their pattern (each project's own average = 100).</>,
     ],
-    more: [<>Gaps in a line mean no report that day.</>, <>Hover or tap a chart for the values; <b>Table</b> shows the numbers.</>],
+    more: [<>Up to 8 projects from different segments, or all the projects of one segment however many (then no other segment can be added).</>, <>Gaps in a line mean no report that day.</>, <>Hover or tap a chart for the values; <b>Table</b> shows the numbers.</>],
     terms: ['availability', 'attendance', 'unserviceable'],
   },
   {
@@ -117,6 +118,7 @@ export const PAGE_HELP = [
       <><b>Repeat</b> fills the missing periods with the same week; <b>Copy FY</b> copies last year's plan; <b>last yr</b> on a row copies that asset only.</>,
       <>Planning opens on 1 Jan, the plan is due on 1 Apr and it locks after 30 Jun (changes after that need a special right and a reason).</>,
       <>A planned job is dated the Monday of its week and turns red if not done by that Sunday.</>,
+      <>The <b>i</b> beside an equipment shows its actual name (the Title of its PPM schedule, e.g. Cummins 500 kVA); a printout shows it under the equipment.</>,
       <><b>Download sheet</b> gives this project's plan in this layout as Excel; <b>Blank template</b> gives the same layout with only the headers, for any project – fill one row per equipment with its project code. Pick the frequency and person and type the frequency's first letter (Y, H, Q, M) in one week per period, then <b>Upload sheet</b> (only for next year's plan, from 1 Jan to 31 Mar; administrators any time, current year too): you see what changes for each equipment before saving.</>,
       DRAFT,
     ],
@@ -143,6 +145,7 @@ export const PAGE_HELP = [
     more: [
       <>Due dates: weekly – Sunday; monthly – last day of the month; quarterly – 30 Jun / 30 Sep / 31 Dec / 31 Mar; half-yearly – 30 Sep / 31 Mar; yearly – 31 Mar. A job can be done any time in its period.</>,
       <>Due jobs also show in red on the Calendar and the Daily entry pages for that date.</>,
+      <><b>Actual asset name</b> (the Title column in bulk upload) is the real name of the unit, e.g. Cummins 500 kVA – shown behind the <b>i</b> beside the asset here, on the year planner, the equipment entry sheet and the equipment report. Schedules and their jobs are named by frequency, e.g. Monthly PPM.</>,
     ],
     terms: ['PPM', 'AMC', 'freq'],
   },
@@ -179,7 +182,7 @@ export const PAGE_HELP = [
       <>Pick a view: <b>Date-wise sheet</b>, <b>Status on date</b> (KPIs and project status), <b>History</b> (trends) or <b>Period report</b> (weekly … yearly).</>,
       <>Download Excel, CSV or Print to share it.</>,
     ],
-    more: [<>Figures are never added across days – each column is that day's report as entered.</>, <>▲ / ▼ mark more or fewer units down than the previous column; hover a cell for the reason and target date.</>],
+    more: [<>Figures are never added across days – each column is that day's report as entered.</>, <>▲ / ▼ mark more or fewer units down than the previous column; hover a cell for the reason and target date.</>, <>The <b>i</b> beside an equipment lists its units with their actual names (the Title of their PPM schedules), one per line.</>],
     terms: ['DSR', 'total_nos', 'serviceable', 'unserviceable', 'us_from', 'availability', 'na'],
   },
   {
@@ -230,7 +233,7 @@ export const PAGE_HELP = [
     path: '/admin/roles', title: 'Roles & permissions',
     steps: [<>Pick a role, or add one.</>, <>Tick the rights it should have – view / enter per form, reports, maintenance, compliance and admin.</>, <>Save. Everyone with that role gets the change.</>],
     more: [<>You cannot hand out a right you do not hold yourself.</>, <>Only an administrator can edit or delete the Administrator role. The only administrator role cannot be deleted or have its Administrator tick cleared, and no role can lose the tick if its users are the only active administrators.</>, <>System &amp; data, AI assistant settings and Alert control centre are locked for non-administrators.</>,
-    <><b>Bulk upload roles</b> creates many new roles from one Excel file: one row per role, one Yes / No column per right. Existing roles are changed here, not by upload.</>],
+      <><b>Bulk upload roles</b> creates many new roles from one Excel file: one row per role, one Yes / No column per right. Existing roles are changed here, not by upload.</>],
   },
   {
     path: '/admin/malls', title: 'Projects',

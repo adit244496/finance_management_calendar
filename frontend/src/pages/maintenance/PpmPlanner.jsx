@@ -3,7 +3,7 @@ import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } fro
 import { CalendarCog, ChevronLeft, ChevronRight, CopyPlus, History, Lock, Pencil, Printer, Repeat, Save, Search, Send, Undo2, X } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { Wordmark } from '../../components/Brand'
-import { Alert, ErrorBox, Field, Modal, Spinner } from '../../components/ui'
+import { Alert, ErrorBox, Field, InfoTip, Modal, Spinner } from '../../components/ui'
 import { api } from '../../lib/api'
 import { useApp } from '../../lib/context'
 import { fmtDate, fmtDateTime, todayISO } from '../../lib/format'
@@ -48,7 +48,11 @@ const Row = memo(function Row({ row, sl, freqSpan, data, editing, draft, error, 
     <tr className={`pp-row ${error ? 'has-error' : ''} ${draft ? 'is-dirty' : ''}`}>
       {!compact && <td className="pp-sl">{sl}</td>}
       <td className="pp-asset">
-        <span className="pp-asset-name">{row.asset.name}</span>
+        <span className="pp-asset-line">
+          <span className="pp-asset-name">{row.asset.name}</span>
+          <InfoTip text={row.asset.title} heading={`${row.asset.name} – actual name`} label={`Actual name of ${row.asset.name}`} />
+        </span>
+        {row.asset.title && <span className="pp-asset-title">{row.asset.title}</span>}
         {error && <span className="pp-row-error">{error}</span>}
       </td>
       {editing ? (
@@ -277,7 +281,7 @@ export default function PpmPlanner({ mallId, mallName, bump }) {
   const visibleRows = useMemo(() => {
     if (!data) return []
     const needle = q.trim().toLowerCase()
-    return data.rows.filter((r) => (editing || r.schedule) && (!needle || r.asset.name.toLowerCase().includes(needle)))
+    return data.rows.filter((r) => (editing || r.schedule) && (!needle || `${r.asset.name} ${r.asset.title || ''}`.toLowerCase().includes(needle)))
   }, [data, q, editing])
   const activeWin = editing || !data ? 'all' : (isCurrentFy || win === 'year' ? win : 'all')
   const range = useMemo(() => (data && activeWin !== 'all' ? windowRange(activeWin, data.today, data.fy) : null), [data, activeWin])

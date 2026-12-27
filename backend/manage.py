@@ -5,6 +5,7 @@
     python manage.py demo                       # demo malls, users, daily reports and AMC/PPM data;
                                                 # safe to re-run: only adds what is missing
     python manage.py create-admin USER PASS     # create / reset an administrator account
+    python manage.py demo-asset-names           # DEMO / TRAINING DB ONLY: made-up actual names for PPM schedules
     python manage.py send-reports [--id N] [--to EMAIL]
                                                 # send due scheduled email reports now (or one schedule)
     python manage.py copy-from-sqlite [PATH]    # copy all data from the old SQLite file into the
@@ -80,6 +81,8 @@ def main():
     sr = sub.add_parser("send-reports")
     sr.add_argument("--id", type=int, help="send this schedule now, regardless of its timing")
     sr.add_argument("--to", help="send only to this address (test)")
+    sub.add_parser("demo-asset-names", help="DEMO / TRAINING DATABASES ONLY: give every PPM schedule with an empty "
+                                            "Title a made-up actual asset name (e.g. Cummins C500 D5 500 kVA)")
     cp = sub.add_parser("copy-from-sqlite")
     cp.add_argument("path", nargs="?", default=str(INSTANCE_DIR / "facility.db"))
     args = parser.parse_args()
@@ -112,6 +115,11 @@ def main():
             from app.demo import reset_demo
             reset_demo(days=args.days, ppm_skip=[c for c in args.ppm_skip.split(",") if c.strip()],
                        gaps=not args.no_gaps)
+        elif args.cmd == "demo-asset-names":
+            from app.assets import fill_demo_asset_names
+            n = fill_demo_asset_names()
+            db_session.commit()
+            print(f"{url}: {n} PPM schedule(s) given a made-up actual asset name.")
         elif args.cmd == "create-admin":
             role = db_session.scalar(select(Role).where(Role.is_admin).limit(1))
             user = db_session.scalar(select(User).where(User.username == args.username.lower()))

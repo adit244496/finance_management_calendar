@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, Download, History, Lock, Pencil, PencilLine, Printer, Save, X } from 'lucide-react'
-import { Alert, Empty, ErrorBox, Modal, Spinner, Tip } from '../../components/ui'
+import { Alert, Empty, ErrorBox, Modal, Spinner, Tip, UnitsInfo } from '../../components/ui'
 import { api } from '../../lib/api'
 import { useApp } from '../../lib/context'
 import { downloadCSV, fmtDate, fmtDateTime, fromISO, groupByCategory, n0, todayISO } from '../../lib/format'
@@ -377,7 +377,7 @@ export default function EquipmentSheet({ mallId, dates, onDirty, onSaved }) {
                 {groups.map((g) => g.rows.map((r, ri) => (
                   <tr key={r.item_id}>
                     {ri === 0 && <th rowSpan={g.rows.length} className="cat-cell">{g.category}</th>}
-                    <td className="nowrap post-cell">{r.item}</td>
+                    <td className="nowrap post-cell">{r.item}<UnitsInfo item={r.item} units={r.units} /></td>
                     {data.days.map((d) => {
                       const di = data.days.indexOf(d)
                       const c = r.view[di]
@@ -435,7 +435,7 @@ export default function EquipmentSheet({ mallId, dates, onDirty, onSaved }) {
               <tbody>
                 {remarks.map(({ d, r, c }) => (
                   <tr key={d + r.item_id}>
-                    <td className="nowrap">{short(d)}</td><td>{r.category}</td><td>{r.item}</td>
+                    <td className="nowrap">{short(d)}</td><td>{r.category}</td><td className="nowrap">{r.item}<UnitsInfo item={r.item} units={r.units} /></td>
                     <td className="num eqs-us">{c.unserviceable}/{c.total_nos}</td>
                     <td>{c.us_from ? fmtDate(c.us_from) : ''}</td>
                     <td className={c.target_date && c.target_date < todayISO() ? 'text-critical' : ''}>{c.target_date ? fmtDate(c.target_date) : ''}</td>

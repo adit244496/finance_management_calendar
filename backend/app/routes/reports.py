@@ -6,6 +6,7 @@ from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import selectinload
 
 from ..auth import login_required
+from ..assets import attach_units
 from ..db import db_session
 from ..models import (FOOTFALL_FIELDS, EquipmentEntry, EquipmentReport, FootfallReport,
                       ManpowerEntry, ManpowerReport, ServiceCategory, ServicePost, footfall_metrics, iso)
@@ -464,6 +465,7 @@ def equipment_status():
         r.pop("_sort")
         if not single:
             r["remarks"] = "; ".join(f"{d['mall']}: {d['remarks']}" for d in r["down"] if d["remarks"])
+    attach_units(out_rows, ids, None if single else {m.id: m.code for m in malls})
     for ca in cats.values():
         ca["items"] = len(ca.pop("_ids"))
         ca["availability_pct"] = _pct(ca["serviceable"], ca["total"])
@@ -531,6 +533,7 @@ def equipment_history():
         r["total_nos"] = sum(v for (mid, iid), v in latest_total.items() if iid == r["item_id"])
         r["us_days"] = sum(1 for c in r["cells"] if c)
         r["max_us"] = max([c for c in r["cells"] if c] or [0])
+    attach_units(out, ids, None if len(malls) == 1 else {m.id: m.code for m in malls})
     return jsonify({**_scope(malls), "from": iso(start), "to": iso(end),
                     "days": [iso(d) for d in days], "rows": out, "day_summary": summary,
                     "reported_days": sum(1 for x in summary if x), "reports": len(reports),
@@ -656,6 +659,7 @@ def equipment_period():
         r.pop("_sort")
         r["cells"] = [r["cells"].get(n) for n in range(len(columns))]
         r["ever_down"] = any(c and c["u"] for c in r["cells"])
+    attach_units(out, ids, None if single else codes)
     reported = [c for c in columns if c["date"]]
     last = reported[-1] if reported else None
     lowest = min(reported, key=lambda c: (c["availability_pct"] if c["availability_pct"] is not None else 101)) if reported else None
@@ -710,13 +714,13 @@ def equipment_period():
 
 
 # =========================================================================== MALL COMPARISON
-MAX_COMPARE = 8
+MAX_COMPARE = 8  # projects from different segments; all projects of ONE segment may be compared, however many
 
 
 @bp.get("/compare")
 @login_required
 def compare_malls():
-    """Side-by-side metrics for 2-8 malls over a date range."""
+    """Side-by-side metrics over a date range for 2-8 projects, or for any number of projects of one segment."""
     user = g.user
     if not user.has("compare.view"):
         raise ApiError("Your role does not have dashboard access", 403)
@@ -724,9 +728,9 @@ def compare_malls():
     ids = list(dict.fromkeys(int(x) for x in raw if x.isdigit()))
     if len(ids) < 2:
         raise ApiError("Select at least two projects to compare")
-    if len(ids) > MAX_COMPARE:
-        raise ApiError(f"You can compare up to {MAX_COMPARE} projects at a time")
     malls = [get_mall(i) for i in ids]
+    if len(ids) > MAX_COMPARE and len({m.segment or "Malls" for m in malls}) > 1:
+        raise ApiError(f"You can compare up to {MAX_COMPARE} projects at a time, or all the projects of one segment")
     start, end = date_range_args(default_days=30)
     dates = _dates(start, end)
     idx = {d: i for i, d in enumerate(dates)}

@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 
 from ..audit import audit, diff
 from ..auth import login_required
+from ..assets import attach_units
 from ..db import db_session
 from ..entry_alerts import day_states
 from ..models import (FOOTFALL_FIELDS, EquipmentCategory, EquipmentEntry, EquipmentItem,
@@ -429,6 +430,7 @@ def equipment_days_get():
         for e in (r.entries if r else []):
             row_for(e.item, e.item.category, e.total_nos)["days"][i] = _eq_cell(e)
     out = sorted(rows.values(), key=lambda r: r.pop("_sort"))
+    attach_units(out, [mall.id])
     states = day_states(mall.id, "equipment", days[0], days[-1], need=set(config))  # fully entered = every configured item
     day_meta = []
     for i, d in enumerate(days):

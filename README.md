@@ -25,7 +25,7 @@ The **Maintenance** section of the menu has five pages:
 |---|---|
 | **Maintenance jobs (Overview → Calendar)** | The daily calendar shows a red maintenance chip on days with jobs not done. Click it, or pick **Maintenance jobs** from a day's menu, to list that day's jobs and the mall's overdue jobs, open a job and fill its PPM form, **Schedule servicing** or **Report breakdown**. The PPM KPI cards (overdue, due this week, waiting for me, done this month, 90-day compliance) and the overdue job list are on the **Dashboard**. |
 | **Breakdowns & servicing** | Report a breakdown (priority, target date), or book an extra servicing outside the plan for today or a future date. |
-| **PPM schedules** | One schedule per equipment unit (e.g. DG #1 – units are created automatically from each mall's equipment quantities in Masters → Mall configuration): frequency, start/end date, assigned user, AMC vendor, checklist. |
+| **PPM schedules** | One schedule per equipment unit (e.g. DG #1 – units are created automatically from each mall's equipment quantities in Masters → Mall configuration): frequency, start/end date, assigned user, AMC vendor, checklist, and the unit's actual name (e.g. Cummins 500 kVA – the bulk upload Title column), shown behind an **i** icon on the schedules list, the year planner (printed under the equipment), the equipment entry sheet and the equipment status report (all units of an equipment, one per line). Schedules and their jobs are named by frequency, e.g. *Monthly PPM*. |
 
 **Due dates (financial year):**
 - Weekly: Sunday.
@@ -387,7 +387,7 @@ Catch-up of historic data (e.g. 1 April to yesterday) from projects that kept it
 | Equipment allocation | Project code + Category + Equipment (total nos) |
 | Roles | Role name (description, administrator, backdate days, one Yes / No column per right) |
 | Users | Username (role, projects, password) |
-| PPM schedules | Project code + Asset name + Frequency + Title (asset name = equipment + unit number, e.g. `DG #1`, made from the equipment allocation) |
+| PPM schedules | Project code + Asset name + Frequency (asset name = equipment + unit number, e.g. `DG #1`, made from the equipment allocation; Title = the unit's actual name, e.g. `Cummins 500 kVA`, shown behind the **i** icon; a different Title on an existing schedule shows as Differs with Update. If an asset has two schedules of the same frequency, the Title picks which) |
 
 **Who can use which sheet:**
 - The **Bulk upload** right alone covers every master sheet: segments, projects, manpower and equipment masters, companies, compliance requirements and both allocations.
@@ -566,6 +566,9 @@ python manage.py reset-demo    # DELETES all entries and creates fresh, correct 
                                #   days 3-8 days ago (--no-gaps to fill all); PPM jobs done since 1 April with a few overdue;
                                #   breakdowns. The legal compliance register is left as it is.
                                #   Back up first: pg_dump -F c -f backup.dump facility_dsr
+python manage.py demo-asset-names  # DEMO / TRAINING DATABASES ONLY: gives every PPM schedule with an empty Title a
+                               #   made-up actual asset name (e.g. Cummins C500 D5 500 kVA) for the i icons. On every
+                               #   start the app clears old auto-made Titles such as 'Quarterly HRW PPM' (exact matches only).
 python main.py                 # START THE APP (standard, fastest): http://127.0.0.1:5000 (+ other PCs on the network)
 python run.py                  # only for developing the code: auto-reloads on changes, much slower
 

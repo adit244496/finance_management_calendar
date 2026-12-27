@@ -614,7 +614,9 @@ class PPMSchedule(Base):
 
     @property
     def display_title(self):
-        return self.title or f"{FREQ_LABELS.get(self.frequency, self.frequency)} PPM"
+        # Name of the schedule and of its jobs: always "<Frequency> PPM". ``title`` holds the actual
+        # name of the asset (e.g. "Cummins 500 kVA"), shown behind the "i" icon (see assets.unit_names).
+        return f"{FREQ_LABELS.get(self.frequency, self.frequency)} PPM"
 
 
 class PPMPlanWeek(Base):

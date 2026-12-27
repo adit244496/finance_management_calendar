@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Building2, Check, Crown, Footprints, Plus, Scale, UsersRound, Wrench } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Building2, Check, ChevronDown, Crown, Footprints, Minus, Scale, UsersRound, Wrench, X } from 'lucide-react'
 import AnalyticsTabs from '../components/AnalyticsTabs'
-import { CATEGORICAL, ChartCard, usePalette } from '../components/Charts'
+import { ChartCard, usePalette } from '../components/Charts'
 import { Empty, ErrorBox, PageHeader, Spinner } from '../components/ui'
 import { useApp } from '../lib/context'
 import {
@@ -9,7 +9,9 @@ import {
 } from '../lib/format'
 import { useFetch } from '../lib/useFetch'
 
-const MAX = 8
+const MAX = 8  // projects from different segments; all the projects of ONE segment may be compared, however many
+// colours after the chart palette's eight (only needed when one big segment is compared)
+const MORE_COLOURS = ['#0f8a8a', '#8a5a2b', '#3b4f9e', '#7a8a00', '#b0306a', '#5f6b7a', '#c2410c', '#0e7490', '#7c3aed', '#15803d', '#a16207', '#be185d']
 const STORE = 'fm_compare_malls'
 const PRESETS = [
   { key: '7', label: '7 days', range: (t) => [addDaysISO(t, -6), t] },
@@ -79,12 +81,71 @@ function winners(values, better) {
 
 const Swatch = ({ color }) => <span className="swatch" style={{ background: color }} aria-hidden />
 
+/** One segment in the picker: click its name to add / remove all its projects; the arrow opens its project list. */
+function SegmentChip({ seg, list, chosen, onSeg, onToggle, canAdd, colorOf }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef(null)
+  useEffect(() => {
+    if (!open) return undefined
+    const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false) }
+    const esc = (e) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', esc) }
+  }, [open])
+  const on = list.filter((m) => chosen.has(m.id)).length
+  const full = on === list.length
+  return (
+    <div className={`cmp-seg-chip ${full ? 'on' : on ? 'part' : ''}`} ref={ref}>
+      <button type="button" className="cmp-seg-main" onClick={onSeg} aria-pressed={full}
+        title={full ? `Remove all ${seg} projects` : `Compare all ${seg} projects`}>
+        <span className="cmp-tick" aria-hidden>{full ? <Check size={12} strokeWidth={3} /> : on ? <Minus size={12} strokeWidth={3} /> : null}</span>
+        <span className="cmp-seg-name">{seg}</span>
+        <span className="cmp-seg-n">{on}/{list.length}</span>
+      </button>
+      <button type="button" className="cmp-seg-caret" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={`Choose ${seg} projects`}>
+        <ChevronDown size={15} aria-hidden />
+      </button>
+      {open && (
+        <div className="cmp-pop" role="dialog" aria-label={`${seg} projects`}>
+          {list.map((m) => {
+            const isOn = chosen.has(m.id)
+            const off = !isOn && !canAdd(m.id)
+            return (
+              <label key={m.id} className={`cmp-pop-row ${off ? 'is-off' : ''}`}
+                title={off ? `Up to ${MAX} projects from different segments – a whole segment can be compared on its own` : undefined}>
+                <input type="checkbox" checked={isOn} disabled={off} onChange={() => onToggle(m.id)} />
+                {isOn ? <Swatch color={colorOf(m.id)} /> : <span className="swatch swatch-empty" aria-hidden />}
+                <span className="cmp-pop-name">{m.name}</span>
+                <span className="mc-code">{m.code}</span>
+              </label>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function Compare() {
   const { malls, can } = useApp()
+  const { data: segOrder } = useFetch('/segments')
+  // projects grouped by segment (in the segment master's order), names sorted within each
+  const bySegment = useMemo(() => {
+    const g = {}
+    ;(malls || []).forEach((m) => { (g[m.segment || 'Malls'] ||= []).push(m) })
+    const rank = Object.fromEntries((segOrder || []).map((s, i) => [s, i]))
+    return Object.entries(g)
+      .sort(([a], [b]) => (rank[a] ?? 99) - (rank[b] ?? 99) || a.localeCompare(b))
+      .map(([seg, ms]) => [seg, [...ms].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))])
+  }, [malls, segOrder])
+  const segOf = useMemo(() => Object.fromEntries((malls || []).map((m) => [m.id, m.segment || 'Malls'])), [malls])
+  // up to MAX projects, or any number when they are all of one segment
+  const allowed = (list) => list.length <= MAX || new Set(list.map((id) => segOf[id])).size === 1
   const [selected, setSelected] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(STORE) || '[]').filter((id) => malls.some((m) => m.id === id))
-      if (saved.length >= 2) return saved.slice(0, MAX)
+      if (saved.length >= 2) return allowed(saved) ? saved : saved.slice(0, MAX)
     } catch { /* ignore */ }
     return malls.slice(0, Math.min(3, malls.length)).map((m) => m.id)
   })
@@ -98,19 +159,35 @@ export default function Compare() {
 
   useEffect(() => { localStorage.setItem(STORE, JSON.stringify(selected)) }, [selected])
 
+  const [note, setNote] = useState(null)  // a segment that cannot be added: { seg, ids, size }
+  // new selection: projects that stay keep their colour slot, new ones take the lowest free slot
+  const apply = (next) => {
+    setSlots((s) => {
+      const n = {}
+      const used = new Set()
+      next.forEach((id) => { if (s[id] != null) { n[id] = s[id]; used.add(s[id]) } })
+      let i = 0
+      next.forEach((id) => { if (n[id] == null) { while (used.has(i)) i += 1; n[id] = i; used.add(i) } })
+      return n
+    })
+    setSelected(next)
+    setNote(null)
+  }
   const toggle = (id) => {
-    if (selected.includes(id)) {
-      setSelected((s) => s.filter((x) => x !== id))
-      setSlots((s) => { const n = { ...s }; delete n[id]; return n })
-    } else if (selected.length < MAX) {
-      const used = new Set(Object.values(slots))
-      const free = CATEGORICAL.findIndex((_, i) => !used.has(i))
-      setSelected((s) => [...s, id])
-      setSlots((s) => ({ ...s, [id]: free }))
-    }
+    if (selected.includes(id)) apply(selected.filter((x) => x !== id))
+    else if (allowed([...selected, id])) apply([...selected, id])
+  }
+  const toggleSeg = (seg, list) => {
+    const ids = list.map((m) => m.id)
+    if (ids.every((id) => selected.includes(id))) return apply(selected.filter((x) => !ids.includes(x)))
+    const next = [...selected, ...ids.filter((id) => !selected.includes(id))]
+    if (allowed(next)) apply(next)
+    else setNote({ seg, ids, size: ids.length })
   }
   const palette = usePalette()
-  const colorOf = (id) => palette[slots[id] ?? 0]
+  const colorOf = (id) => { const s = slots[id] ?? 0; return s < palette.length ? palette[s] : MORE_COLOURS[(s - palette.length) % MORE_COLOURS.length] }
+  const chosen = new Set(selected)
+  const mallById = useMemo(() => Object.fromEntries((malls || []).map((m) => [m.id, m])), [malls])
 
   const ready = selected.length >= 2
   const { data, error, loading, reload } = useFetch(ready ? '/reports/compare' : null, { mall_ids: selected.join(','), from, to })
@@ -198,7 +275,7 @@ export default function Compare() {
         <div className="picker-head">
           <div>
             <h3><Building2 size={16} /> Projects to compare</h3>
-            <div className="card-sub">Select 2 to {MAX} projects · {selected.length} selected</div>
+            <div className="card-sub">Click a segment to compare all its projects, or open its list (▾) to pick projects · 2 to {MAX} projects, or a whole segment · {selected.length} selected</div>
           </div>
           <div className="picker-dates">
             <div className="seg seg-lg" role="group" aria-label="Date range">
@@ -214,20 +291,30 @@ export default function Compare() {
             )}
           </div>
         </div>
-        <div className="mall-chips">
-          {malls.map((m) => {
-            const on = selected.includes(m.id)
-            const disabled = !on && selected.length >= MAX
-            return (
-              <button key={m.id} className={`mall-chip ${on ? 'on' : ''}`} disabled={disabled} onClick={() => toggle(m.id)}
-                style={on ? { '--chip': colorOf(m.id) } : undefined} aria-pressed={on}>
-                {on ? <Swatch color={colorOf(m.id)} /> : <Plus size={14} />}
-                <span className="mc-name">{m.name}</span>
-                <span className="mc-code">{m.code}</span>
-                {on && <Check size={14} className="mc-check" />}
-              </button>
-            )
-          })}
+        <div className="cmp-segs">
+          {bySegment.map(([seg, list]) => (
+            <SegmentChip key={seg} seg={seg} list={list} chosen={chosen} onSeg={() => toggleSeg(seg, list)} onToggle={toggle}
+              canAdd={(id) => allowed([...selected, id])} colorOf={colorOf} />
+          ))}
+        </div>
+        {note && (
+          <div className="cmp-note" role="status">
+            <span>{note.seg} has {note.size} projects. Up to {MAX} projects can be compared across segments – a whole segment can be compared on its own.</span>
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => apply(note.ids)}>Compare only {note.seg}</button>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setNote(null)}>Keep my choice</button>
+          </div>
+        )}
+        <div className="cmp-selected">
+          <span className="cmp-sel-label">Selected</span>
+          {selected.map((id) => mallById[id] && (
+            <span key={id} className="cmp-sel-chip" style={{ '--chip': colorOf(id) }} title={`${mallById[id].name} · ${segOf[id]}`}>
+              <Swatch color={colorOf(id)} />
+              <span className="mc-name">{mallById[id].name}</span>
+              <span className="mc-code">{mallById[id].code}</span>
+              <button type="button" className="cmp-sel-x" onClick={() => toggle(id)} aria-label={`Remove ${mallById[id].name}`}><X size={13} /></button>
+            </span>
+          ))}
+          {!selected.length && <span className="muted small">None yet – click a segment or pick projects from its list.</span>}
         </div>
       </section>
 

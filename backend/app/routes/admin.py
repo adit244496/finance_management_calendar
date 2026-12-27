@@ -9,11 +9,11 @@ from sqlalchemy.exc import IntegrityError
 
 from ..audit import audit, diff
 from ..auth import perm_required
-from ..db import db_session
+from ..db import db_session, leftover_links
 from ..models import (ADMIN_ONLY_PERMS, PERMISSION_GROUPS, PERMISSION_LABELS, PERMISSIONS, SEGMENTS, expand_perms, join_perms, EquipmentCategory, EquipmentEntry, EquipmentItem,
                       EquipmentReport, FootfallReport, Mall, MallEquipment, MallPost,
                       ManpowerEntry, ManpowerReport, Role, Segment, ServiceCategory, ServicePost, User, AuditLog,
-                      MaintenanceTask)
+                      MaintenanceTask, Asset, PPMSchedule)
 from ..segments import default_segment, match_segment, segment_names
 from ..utils import ApiError, clean_email, clean_str, json_body, my_mall_ids, opt_date, to_int, validate_password
 
@@ -137,7 +137,7 @@ def mall_delete(mall_id):
                         "deactivated": True})
     audit("mall_deleted", f"Deleted project {mall.name} ({mall.code})", entity="mall", entity_id=mall.id, mall=mall)
     db_session.delete(mall)
-    db_session.commit()
+    _commit("This project is still linked to other records, so it cannot be deleted - make it inactive instead")
     return jsonify({"message": "Project deleted"})
 
 
@@ -244,14 +244,36 @@ def segment_delete(seg_id):
         raise ApiError("At least one segment must stay active")
     audit("segment_deleted", f"Deleted segment {seg.name}", entity="segment", entity_id=seg.id)
     db_session.delete(seg)
-    db_session.commit()
+    _commit("This segment is still linked to other records, so it cannot be deleted - make it inactive instead")
     return jsonify({"message": f"Segment {seg.name} deleted"})
 
 
 # =========================================================================== MASTERS
-def _item_in_use(k, item_id):
+def _item_usage(k, item_id):
+    """Why a master item cannot be deleted ("" = it can): it is in saved daily reports or - for equipment - its
+    units (DG #1, DG #2 …) have PPM schedules or maintenance jobs."""
     entry = k["Entry"]
-    return db_session.scalar(select(exists().where(getattr(entry, k["entry_fk"]) == item_id)))
+    if db_session.scalar(select(exists().where(getattr(entry, k["entry_fk"]) == item_id))):
+        return "saved reports"
+    if k["Item"] is EquipmentItem:
+        units = select(Asset.id).where(Asset.item_id == item_id)
+        if (db_session.scalar(select(exists().where(PPMSchedule.asset_id.in_(units))))
+                or db_session.scalar(select(exists().where(MaintenanceTask.asset_id.in_(units))))):
+            return "PPM schedules or maintenance jobs"
+    if leftover_links(k["Item"].__tablename__, [item_id]):  # e.g. old contract_posts rows -> service_posts
+        return "old records kept from an earlier version of the app"
+    return ""
+
+
+def _item_in_use(k, item_id):
+    return bool(_item_usage(k, item_id))
+
+
+def _drop_units(k, item_ids):
+    """Before deleting equipment: remove its units that were created automatically from the project allocations
+    (they have no schedules or jobs - _item_usage checked that). Without this the database refuses the delete."""
+    if k["Item"] is EquipmentItem and item_ids:
+        db_session.execute(Asset.__table__.delete().where(Asset.item_id.in_(list(item_ids))))
 
 
 def _cat_dict(cat, with_items=True):
@@ -307,14 +329,16 @@ def master_cat_update(kind, cat_id):
 def master_cat_delete(kind, cat_id):
     k = _kind(kind)
     cat = _get(k["Cat"], cat_id, "Category")
-    if any(_item_in_use(k, i.id) for i in cat.items):
+    reasons = sorted({r for r in (_item_usage(k, i.id) for i in cat.items) if r})
+    if reasons:
         cat.is_active = False
         _log("master_changed", f"{kind.title()} master: deactivated service '{cat.name}' (in use)", f"{kind}_category", cat.id)
-        return jsonify({"message": "Category is used in saved reports, so it was deactivated.",
+        return jsonify({"message": f"Category is used in {' and '.join(reasons)}, so it was deactivated.",
                         "deactivated": True})
     audit("master_changed", f"{kind.title()} master: deleted service '{cat.name}'", entity=f"{kind}_category", entity_id=cat.id)
+    _drop_units(k, [i.id for i in cat.items])
     db_session.delete(cat)
-    db_session.commit()
+    _commit("This category is still linked to other records, so it cannot be deleted - make it inactive instead")
     return jsonify({"message": "Category deleted"})
 
 
@@ -359,14 +383,16 @@ def master_item_update(kind, item_id):
 def master_item_delete(kind, item_id):
     k = _kind(kind)
     item = _get(k["Item"], item_id, "Item")
-    if _item_in_use(k, item.id):
+    reason = _item_usage(k, item.id)
+    if reason:
         item.is_active = False
         _log("master_changed", f"{kind.title()} master: deactivated '{item.name}' (in use)", f"{kind}_item", item.id)
-        return jsonify({"message": "Item is used in saved reports, so it was deactivated.",
+        return jsonify({"message": f"Item is used in {reason}, so it was deactivated.",
                         "deactivated": True})
     audit("master_changed", f"{kind.title()} master: deleted '{item.name}'", entity=f"{kind}_item", entity_id=item.id)
+    _drop_units(k, [item.id])
     db_session.delete(item)
-    db_session.commit()
+    _commit("This item is still linked to other records, so it cannot be deleted - make it inactive instead")
     return jsonify({"message": "Item deleted"})
 
 
@@ -606,7 +632,7 @@ def role_delete(role_id):
         raise ApiError("This role is assigned to users. Reassign them first.")
     audit("role_deleted", f"Deleted role '{role.name}'", entity="role", entity_id=role.id)
     db_session.delete(role)
-    db_session.commit()
+    _commit("This role is still linked to other records, so it cannot be deleted - make it inactive instead")
     return jsonify({"message": "Role deleted"})
 
 
@@ -723,7 +749,7 @@ def user_delete(user_id):
         _keep_admins(_active_admins(exclude_user=user.id), f"Cannot delete {user.display_name}: they are the only active administrator")
     audit("user_deleted", f"Deleted user '{user.username}'", entity="user", entity_id=user.id)
     db_session.delete(user)
-    db_session.commit()
+    _commit("This user is still linked to other records, so it cannot be deleted - make it inactive instead")
     return jsonify({"message": "User deleted"})
 
 

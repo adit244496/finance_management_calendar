@@ -34,9 +34,10 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import select
 
 from .db import db_session
-from .models import (FREQ_LABELS, Asset, EquipmentEntry, EquipmentItem, EquipmentReport, FootfallReport, MaintenanceTask, Mall,
+from .models import (Asset, EquipmentEntry, EquipmentItem, EquipmentReport, FootfallReport, MaintenanceTask, Mall,
                      MallEquipment, MallPost, ManpowerEntry, ManpowerReport, Notification, PPMCategoryDefault, PPMPlanWeek,
                      PPMSchedule, Role, ServicePost, User, utcnow)
+from .assets import demo_asset_name
 from .ppm import fy_bounds, fy_of, fy_periods, fy_weeks, load_plans, occurrences, period_of
 from .ppm_plan import completeness, status_row
 from .seed import seed_basics
@@ -69,7 +70,8 @@ DEMO_USERS = [("manager", "Priya Sen", "Mall Manager", _SEG("Malls")),
               ("viewer", "Head Office", "Management Viewer", [c for c, *_ in DEMO_PROJECTS])]
 SEGMENT_MANAGER = {"Malls": "manager", "Business Parks": "bpmanager", "Residentials": "resmanager", "Outsource": "osmanager"}
 
-# (equipment item, units scheduled, frequency, title, checklist, AMC vendor)
+# (equipment item, units scheduled, frequency, old schedule name (unused - jobs are named "<Frequency> PPM" and the
+#  schedule Title holds a made-up actual asset name), checklist, AMC vendor)
 PPM_PLAN = [
     ("DG", 2, "weekly", "Weekly DG check",
      "Check fuel & lube oil level\nCheck battery voltage\nNo-load trial run 15 min", "Cummins Sales & Service"),
@@ -315,7 +317,8 @@ def _seed_maintenance(mall, rng, users):
     for n, (name, units, freq, title, checklist, vendor) in enumerate(PPM_PLAN):
         for a in assets.get(name, [])[:units]:
             assignee = who[n % len(who)]
-            s = PPMSchedule(asset_id=a.id, frequency=freq, title=title, checklist=checklist, vendor=vendor,
+            s = PPMSchedule(asset_id=a.id, frequency=freq, title=demo_asset_name(name, f"{mall.id}-{a.name}"),
+                            checklist=checklist, vendor=vendor,
                             start_date=start, assigned_user_id=assignee.id, created_by_id=users["admin"].id)
             db_session.add(s)
             db_session.flush()
@@ -330,7 +333,7 @@ def _seed_maintenance(mall, rng, users):
                 result = rng.choices(["ok", "issue_found", "partial"], [0.85, 0.1, 0.05])[0]
                 t = MaintenanceTask(
                     mall_id=mall.id, asset_id=a.id, schedule_id=s.id, kind="ppm", frequency=freq,
-                    title=title, period_start=ps, due_date=due, assigned_user_id=assignee.id, status="done",
+                    title=s.display_title, period_start=ps, due_date=due, assigned_user_id=assignee.id, status="done",
                     created_by_id=assignee.id, created_by_name=assignee.display_name, done_date=done_on,
                     performed_by=vendor or rng.choice(["Ramesh (MEP)", "Sanjay (MEP)", "In-house MEP team"]),
                     result=result, remarks={"ok": "All parameters normal.",
@@ -471,7 +474,7 @@ def _complete_ppm(mall, rng, users, leave_open=0):
             out["no_ppm"] += 1
             continue
         assignee = who[by_cat.setdefault(cat, len(by_cat)) % len(who)]
-        sc = PPMSchedule(asset_id=a.id, frequency=freq, title=f"{FREQ_LABELS[freq]} {a.item.name} PPM",
+        sc = PPMSchedule(asset_id=a.id, frequency=freq, title=demo_asset_name(a.item.name, f"{mall.id}-{a.name}"),
                          checklist=SYSTEM_CHECKLIST.get(cat, DEFAULT_CHECKLIST), vendor="", start_date=fs,
                          assigned_user_id=assignee.id, created_by_id=users["admin"].id, is_active=True)
         db_session.add(sc)

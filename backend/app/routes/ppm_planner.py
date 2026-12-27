@@ -16,7 +16,7 @@ from sqlalchemy import delete, exists, select
 from ..audit import audit
 from ..auth import login_required
 from ..db import db_session
-from ..assets import ensure_assets
+from ..assets import asset_titles, ensure_assets
 from ..models import (FREQ_LABELS, FREQUENCIES, Asset, EquipmentCategory, MaintenanceTask, PPMCategoryDefault,
                       PPMPlanWeek, PPMSchedule, User, iso)
 from ..models import utcnow
@@ -72,10 +72,11 @@ def _payload(mall, fy):
     for s in scheds:
         by_asset.setdefault(s.asset_id, []).append(s)
     rows, cats = [], {}
+    titles = asset_titles(a.id for a in assets)  # actual asset names (PPM schedule Title) for the "i" icon
     for a in assets:
         cat = a.item.category
         cats[cat.id] = cat
-        brief = {**a.brief(), "category_id": cat.id}
+        brief = {**a.brief(), "category_id": cat.id, "title": titles.get(a.id, "")}
         for s in sorted(by_asset.get(a.id, []), key=lambda s: FREQ_ORDER[s.frequency]) or [None]:
             sched = None
             if s is not None:
@@ -180,7 +181,9 @@ def _save_row(mall, fy, r, defaults, counts):
     t = today()
     if s is None:
         start = fy_start if t <= fy_start or fy_end < t else max(fy_start, period_of(freq, t)[0])
-        s = PPMSchedule(asset_id=asset.id, frequency=freq, start_date=start, title="", checklist="", vendor="",
+        # a new schedule keeps the asset's actual name (Title) from its other schedules
+        s = PPMSchedule(asset_id=asset.id, frequency=freq, start_date=start,
+                        title=asset_titles([asset.id]).get(asset.id, "")[:128], checklist="", vendor="",
                         created_by_id=g.user.id, is_active=True)
         db_session.add(s)
         db_session.flush()
