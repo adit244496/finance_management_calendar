@@ -58,7 +58,7 @@ def build(form: str, mall, days: list) -> bytes:
     ws["A1"] = f"{mall.name} ({mall.code}) – {TITLE[form]} – {span}"
     ws["A1"].font = Font(bold=True, size=13)
     ws["A2"] = ("Type in the yellow boxes only (grey ones are for information). Do not add, remove or move rows or "
-                "columns. Then upload this file in Daily entry → " + TITLE[form] + " → Upload sheet.")
+                "columns. Then upload this file in " + TITLE[form] + " → Daily entry → Upload sheet.")
     ws["A2"].font = Font(italic=True, color="555555")
     {"footfall": _build_footfall, "manpower": _build_manpower, "equipment": _build_equipment}[form](ws, mall, days)
     meta = wb.create_sheet("_meta")

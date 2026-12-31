@@ -178,7 +178,8 @@ def schedules_list():
     by_id = {m.id: m for m in malls}
     t = today()
     rows = db_session.scalars(select(PPMSchedule).join(Asset, PPMSchedule.asset_id == Asset.id)
-                              .where(Asset.mall_id.in_(list(by_id) or [0]))).unique().all()
+                              .where(Asset.mall_id.in_(list(by_id) or [0]), Asset.is_active)).unique().all()
+    # (units switched off - above the project's allocated count - are left out; they come back with the count)
     facts = _schedule_facts([s.id for s in rows], t)
     out = []
     for s in rows:

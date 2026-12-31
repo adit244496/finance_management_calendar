@@ -17,20 +17,26 @@ ROLE_PERMS = ([f"{f}_{a}" for f in FORMS for a in ("view", "edit")] + ["dashboar
               + ["maintenance_view", "maintenance_edit", "maintenance_manage"])  # legacy switches
 
 # Feature-level rights. Roles hold any subset; users can be given extra rights on top of their role.
+# Groups follow the top bar: Dashboard, each daily module, PPM, Compliance, Masters, Admin (only the order and the
+# group names changed in Dec 2026 - the rights themselves and their names did not).
 PERMISSION_GROUPS = [
-    ("Daily DSR", [
-        ("footfall.view", "View footfall & parking"),
-        ("footfall.edit", "Enter / edit footfall & parking"),
-        ("manpower.view", "View outsourced manpower"),
-        ("manpower.edit", "Enter / edit outsourced manpower"),
-        ("equipment.view", "View equipment status"),
-        ("equipment.edit", "Enter / edit equipment status"),
-    ]),
-    ("Reports & analysis", [
+    ("Dashboard & comparison", [
         ("dashboard.view", "Dashboard"),
         ("compare.view", "Project comparison"),
     ]),
-    ("Maintenance (AMC / PPM)", [
+    ("Footfall & parking", [
+        ("footfall.view", "View footfall & parking"),
+        ("footfall.edit", "Enter / edit footfall & parking"),
+    ]),
+    ("Outsourced manpower", [
+        ("manpower.view", "View outsourced manpower"),
+        ("manpower.edit", "Enter / edit outsourced manpower"),
+    ]),
+    ("Equipment status", [
+        ("equipment.view", "View equipment status"),
+        ("equipment.edit", "Enter / edit equipment status"),
+    ]),
+    ("PPM (AMC / maintenance)", [
         ("maintenance.view", "View maintenance calendar, jobs and plans"),
         ("maintenance.complete", "Fill PPM forms (can be assigned PPM jobs)"),
         ("maintenance.request", "Report breakdowns and book extra servicing"),
@@ -41,11 +47,15 @@ PERMISSION_GROUPS = [
     ]),
     ("Legal compliance", [
         ("renewals.view", "View the legal compliance register of your projects"),
-        ("renewals.manage", "Manage legal compliance: every record, companies, requirements, escalation matrix"),
+        ("renewals.manage", "Manage legal compliance of your projects: add / edit records, documents, renewals and the escalation matrix"),
+        ("renewals.delete", "Delete legal compliance records of your projects"),
     ]),
-    ("Setup & administration", [
-        ("masters.manage", "Projects, masters and project configuration"),
+    ("Masters", [
+        ("masters.manage", "Projects, masters and project configuration (incl. compliance companies, categories & requirements, reminder ladder)"),
         ("bulk.upload", "Bulk Excel upload"),
+        ("past_data.upload", "Past data (Excel): templates and upload for past dates – footfall, manpower, equipment and PPM of your projects"),
+    ]),
+    ("Administration", [
         ("users.manage", "Users"),
         ("roles.manage", "Roles & permissions"),
         ("audit.view", "Audit log"),
@@ -68,6 +78,11 @@ IMPLIES = {
 
 IMPLIES["ppm_plan.override"] = ["maintenance.schedules", "maintenance.view"]
 IMPLIES["renewals.manage"] = ["renewals.view"]
+IMPLIES["renewals.delete"] = ["renewals.manage", "renewals.view"]
+# Earlier names of rights, so Roles sheets exported before a right was renamed still upload.
+OLD_PERM_LABELS = {"renewals.manage": ("Manage legal compliance: every record, companies, requirements, escalation matrix",
+                                      "Manage legal compliance of your projects: every record, documents, renewals and the escalation matrix"),
+                   "masters.manage": ("Projects, masters and project configuration",)}
 
 
 def expand_perms(keys):

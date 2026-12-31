@@ -1,12 +1,13 @@
 """PPM assets are the installed units of each mall's equipment list: "<equipment> #1" .. "#N".
 
-There is no asset register any more: whenever a mall's equipment counts are known (equipment
-allocation, bulk upload, the year planner, PPM pickers) the missing units are created here.
-Units are never deleted automatically - lowering a count keeps the history of the extra units.
+There is no asset register any more: the units always follow the project's equipment allocation
+(Masters -> Project configuration). Whenever it may have changed (configuration saved or copied, bulk
+upload, the year planner, PPM pickers, start-up) ``ensure_assets`` makes the units match it: missing
+units are created, units above the allocated count - or of equipment no longer allocated to the project -
+are switched off (hidden from the planner, PPM schedules, the calendar and the unit lists; their done jobs
+stay in history) and switched on again if the count is raised later. Units are never deleted.
 """
-from collections import Counter
-
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from .db import db_session
 from .models import Asset, EquipmentItem, MallEquipment, PPMSchedule
@@ -61,33 +62,66 @@ def attach_units(rows, mall_ids, codes=None):
     return rows
 
 
-def ensure_assets(mall_id: int) -> int:
-    """Create the missing numbered units for every equipment type at the mall. Returns how many
-    were created (the caller commits). Two small queries when nothing is missing."""
-    links = db_session.execute(
+def ensure_assets(mall_id: int, stats: dict | None = None) -> int:
+    """Make the mall's units match its equipment allocation (see the module notes): for each allocated
+    equipment the first N units (by number: #1, #2 ...) are on, the rest off, and missing units are created.
+    Units of equipment no longer allocated are switched off; equipment made inactive in the master is left
+    as it is. Returns how many units were created or switched (the caller commits); ``stats`` (optional)
+    gets the counts {"created", "off", "on"}. Two small queries when nothing has to change."""
+    links = {item_id: (total or 0, name) for item_id, total, name in db_session.execute(
         select(MallEquipment.item_id, MallEquipment.total_nos, EquipmentItem.name)
         .join(EquipmentItem, EquipmentItem.id == MallEquipment.item_id)
-        .where(MallEquipment.mall_id == mall_id, EquipmentItem.is_active, MallEquipment.total_nos > 0)).all()
-    if not links:
+        .where(MallEquipment.mall_id == mall_id, EquipmentItem.is_active))}
+    rows = db_session.execute(select(Asset.id, Asset.item_id, Asset.name, Asset.is_active)
+                              .where(Asset.mall_id == mall_id)).all()
+    if not links and not rows:
         return 0
-    rows = db_session.execute(select(Asset.item_id, Asset.name).where(Asset.mall_id == mall_id)).all()
-    have = Counter(item_id for item_id, _ in rows)
-    names = {name.lower() for _, name in rows}
+    by_item = {}
+    for r in rows:
+        by_item.setdefault(r.item_id, []).append(r)
+    names = {r.name.lower() for r in rows}
+    want_on, want_off = [], []
+    unallocated = [iid for iid in by_item if iid not in links]
+    if unallocated:   # equipment taken off the project - unless it was made inactive in the master
+        active = set(db_session.scalars(select(EquipmentItem.id).where(EquipmentItem.id.in_(unallocated),
+                                                                       EquipmentItem.is_active)))
+        for iid in unallocated:
+            if iid in active:
+                want_off += [r.id for r in by_item[iid] if r.is_active]
     created = 0
-    for item_id, total, item_name in links:
-        k = 0
-        while have[item_id] < total:
+    for item_id, (total, item_name) in links.items():
+        units = sorted(by_item.get(item_id, []), key=lambda r: natural_key(r.name))
+        want_on += [r.id for r in units[:total] if not r.is_active]
+        want_off += [r.id for r in units[total:] if r.is_active]
+        have, k = len(units), 0
+        while have < total:
             k += 1
             name = f"{item_name} #{k}"
             if name.lower() in names:
                 continue
             db_session.add(Asset(mall_id=mall_id, item_id=item_id, name=name))
             names.add(name.lower())
-            have[item_id] += 1
+            have += 1
             created += 1
+    for ids, on in ((want_on, True), (want_off, False)):
+        for i in range(0, len(ids), 500):
+            db_session.execute(update(Asset).where(Asset.id.in_(ids[i:i + 500])).values(is_active=on)
+                               .execution_options(synchronize_session="fetch"))
     if created:
         db_session.flush()
-    return created
+    if stats is not None:
+        for key, n in (("created", created), ("off", len(want_off)), ("on", len(want_on))):
+            stats[key] = stats.get(key, 0) + n
+    return created + len(want_on) + len(want_off)
+
+
+def sync_all_assets() -> dict:
+    """ensure_assets for every project (start-up). The caller commits. Returns the summed counts."""
+    from .models import Mall
+    stats = {}
+    for mid in db_session.scalars(select(Mall.id)):
+        ensure_assets(mid, stats)
+    return stats
 
 
 # --------------------------------------------------------------------------- PPM schedule Title = actual asset name

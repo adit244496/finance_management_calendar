@@ -23,9 +23,9 @@ The **Maintenance** section of the menu has five pages:
 
 | Page | Purpose |
 |---|---|
-| **Maintenance jobs (Overview → Calendar)** | The daily calendar shows a red maintenance chip on days with jobs not done. Click it, or pick **Maintenance jobs** from a day's menu, to list that day's jobs and the mall's overdue jobs, open a job and fill its PPM form, **Schedule servicing** or **Report breakdown**. The PPM KPI cards (overdue, due this week, waiting for me, done this month, 90-day compliance) and the overdue job list are on the **Dashboard**. |
+| **Maintenance jobs (Calendar)** | The daily calendar shows a red maintenance chip on days with jobs not done. Click it, or pick **Maintenance jobs** from a day's menu, to list that day's jobs and the mall's overdue jobs, open a job and fill its PPM form, **Schedule servicing** or **Report breakdown**. The PPM KPI cards (overdue, due this week, waiting for me, done this month, 90-day compliance) and the overdue job list are on the **Dashboard**. |
 | **Breakdowns & servicing** | Report a breakdown (priority, target date), or book an extra servicing outside the plan for today or a future date. |
-| **PPM schedules** | One schedule per equipment unit (e.g. DG #1 – units are created automatically from each mall's equipment quantities in Masters → Mall configuration): frequency, start/end date, assigned user, AMC vendor, checklist, and the unit's actual name (e.g. Cummins 500 kVA – the bulk upload Title column), shown behind an **i** icon on the schedules list, the year planner (printed under the equipment), the equipment entry sheet and the equipment status report (all units of an equipment, one per line). Schedules and their jobs are named by frequency, e.g. *Monthly PPM*. |
+| **PPM schedules** | One schedule per equipment unit (e.g. DG #1 – units are created automatically from each mall's equipment quantities in Masters → Mall configuration): frequency, start/end date, assigned user, AMC vendor, checklist, and the unit's actual name (e.g. Cummins 500 kVA – the bulk upload Title column), shown behind an **i** icon on the schedules list, the year planner (printed under the equipment), the equipment entry sheet and the equipment status report (all units of an equipment, one per line). Schedules and their jobs are named by frequency, e.g. *Monthly PPM*. The units always match the equipment allocation: lowering a quantity (e.g. DX Unit 35 → 31) or removing the equipment from the project switches the extra units (#32–#35) off – they leave the year planner, PPM schedules, PPM calendar and the **i** lists, their done jobs stay in history, and they come back with their schedules if the quantity is raised again. This is re-checked when Project configuration is saved or copied, after a bulk Equipment allocation upload and at every backend start. A day's *Total No's* in the DSR / past data upload is only that day's figure and never creates units. |
 
 **Due dates (financial year):**
 - Weekly: Sunday.
@@ -151,7 +151,7 @@ Replaces the old Contracts & renewals module. It keeps each project's statutory 
   - **Level 4** business head.
 
   Only people who have the project on the Users page can be chosen. **Who updates** is set per project and can be overridden per category: *Level 1 or Level 2*, *Level 1 only* or *Level 2 only*. Users with the "manage" right can always update. People on the matrix see that project's register even without the view right.
-- **Escalation matrix in Excel (project-wise bulk upload):** **Excel template** offers the current matrix (all projects or the selected one) or a blank template. **Upload matrix** reads it back. It is for compliance managers, and for users with the Masters right.
+- **Escalation matrix in Excel (project-wise bulk upload):** **Excel template** offers the current matrix (all projects or the selected one) or a blank template. **Upload matrix** reads it back. It is for compliance managers and users with *Projects, masters and project configuration* - only for their own projects.
   - **Escalation matrix** sheet: one row per person – *Project code, Level (1–4), Category (Level 2 only; blank = all categories), Username*. The Name column is for reading only.
   - **Who updates** sheet: *Project code, Category (blank = whole project), Level 1 / Level 2 / Both*.
   - The **Lists** sheet (projects, categories, usernames with their projects) feeds the dropdowns.
@@ -170,9 +170,11 @@ Replaces the old Contracts & renewals module. It keeps each project's statutory 
 - **Dashboard → Legal compliance:** KPIs, a projects × categories grid (green / amber / red / NA) and the list of what needs attention. The live strip shows "Licences due / expired".
 - **Rights (group "Legal compliance"):**
   - *View the legal compliance register of your projects*;
-  - *Manage legal compliance*: every record, companies, requirements, escalation matrix, reminder ladder, delete records.
-
-  Masters can also be edited with *Projects, masters and project configuration*. Standard roles: Mall Manager view + manage; Facility Engineer and Management Viewer view.
+  - *Manage legal compliance of your projects*: add / edit records (add, edit, renew, documents, Excel upload of the register) and the escalation matrix - only for the projects assigned to the user on the Users page. It does **not** include the masters or deleting records.
+  - *Delete legal compliance records of your projects*: deleting a whole record (with its history and documents) - only for the user's own projects. Ticking it also ticks Manage and View. Removing a single document from a record stays with whoever can edit the record.
+- **Compliance masters** (companies, compliance categories & requirements) and the **reminder ladder** (one setting for every project) need *Projects, masters and project configuration* (group "Setup & administration"); that right also lets a user change the escalation matrix of their own projects. Standard roles: Mall Manager view + manage; Facility Engineer and Management Viewer view.
+  - Until Dec 2026 *Manage legal compliance* also gave the compliance masters and the reminder ladder. From the Dec 2026 update it does not; give *Projects, masters and project configuration* to anyone who should still edit them. No rights are added or removed in the database.
+  - Until Dec 2026 *Manage legal compliance* also let a user delete records. From the Dec 2026 update only *Delete legal compliance records of your projects* (and administrators) can; nobody is given it automatically - tick it on the roles / users who should delete.
 - **Record ID:** every record's number, shown in the register's ID column, in the record's window title and in the CSV; searching "102" or "#102" finds it.
 - **Excel upload of the register** (Compliance register → *Excel template* / *Upload register*; right *Manage legal compliance*, your own projects only):
   - *Excel template → With existing records* (the chosen project, or all of yours) or *Blank template*: Instructions, the "Legal compliance register" sheet (dropdowns for project / company / category / validity / stage, date and number checks, a calculated "Status today" preview that is not uploaded) and a Lists sheet with the requirement names.
@@ -184,14 +186,16 @@ Replaces the old Contracts & renewals module. It keeps each project's statutory 
 
 ## Roles & rights
 
-Rights are feature-level. On **Roles & permissions** each role ticks any of about 25 rights, in four groups:
+Rights are feature-level. On **Roles & permissions** each role ticks any of about 25 rights, grouped in the top bar's order (since Dec 2026; only the order and group names changed, so roles keep their rights and older Roles sheets still upload):
 
 | Group | Rights |
 |---|---|
-| Daily DSR | view / enter for each form |
-| Reports | dashboard, mall comparison |
-| Maintenance | view, fill PPM forms, report breakdowns, skip/reopen, schedules & planner, submit plan, edit plan after lock |
-| Setup & admin | projects & masters, bulk upload, users, roles, audit log, email reports, system & data |
+| Dashboard & comparison | dashboard, project comparison |
+| Footfall & parking · Outsourced manpower · Equipment status | view / enter for each form |
+| PPM (AMC / maintenance) | view, fill PPM forms, report breakdowns, skip/reopen, schedules & planner, submit plan, edit plan after lock |
+| Legal compliance | view, manage, delete records |
+| Masters | projects & masters, bulk upload, past data (Excel) |
+| Administration | users, roles, audit log, email reports, alert control centre, AI assistant, system & data |
 
 **How rights work:**
 - On **Users**, any person can be given **extra rights** on top of their role.
@@ -359,9 +363,10 @@ Privacy of company data:
   asked and which tools ran – not the text.
 - Use business API accounts: Anthropic does not train on API data by default; for Gemini use a billing-enabled key.
 
-## Past data from Excel (Daily entry → Past data, administrators)
+## Past data from Excel (Masters → Past data, right "Past data (Excel)")
 
-Catch-up of historic data (e.g. 1 April to yesterday) from projects that kept it outside the app. `app/past_data.py`, `routes/past_data.py` (`/api/past-data/<kind>/template.xlsx?from=&to=`, `/check`, `/save`), page `pages/PastData.jsx` (`/past-data`, admins only; no project picker - one file for every project).
+Catch-up of historic data (e.g. 1 April to yesterday) from projects that kept it outside the app. `app/past_data.py`, `routes/past_data.py` (`/api/past-data/<kind>/template.xlsx?from=&to=`, `/check`, `/save`), page `pages/PastData.jsx` (`/past-data`; no project picker - one file for every project).
+- **Who:** the right **Past data (Excel)** under Masters on Roles & permissions (since Dec 2026; before that administrators only). It covers all four templates, but only for the user's own projects (Users page); a project code outside them is a mistake. Administrators have it; no other role got it automatically. Someone who manages roles or users can give it only if they hold it.
 - **Templates** (kind = `footfall`, `manpower`, `equipment`, `ppm`) are blank: a title, the column titles and yellow rows with only **Date** and **Day** filled in for the chosen range (at most 366 days, not after today). Every row has a **Project code**; one file can hold several projects.
   - Footfall & parking: one row per date - Mall / INOX footfall, 2W / 4W numbers, collection, free, note.
   - Outsourced manpower: per date as many rows as the project with the most posts - Service, Post, G, A, B, C, Abs, Actual MP.
@@ -472,14 +477,20 @@ It works the same on SQLite and PostgreSQL, so you don't need `pg_dump`. It can 
 Other features:
 - A calendar with month-completion cards, a "today" shortcut and per-form status on every day.
 - **First page:** the Dashboard for people with the Dashboard right, otherwise the Calendar (`/calendar`). Older `/?m=…&jobs=…` calendar links still open the Calendar.
-- **Overview** menu: Dashboard, then Calendar. Mall comparison opens from the **Dashboard | Mall comparison** tabs at the top of the Dashboard (shown with the comparison right and 2+ malls); people without the Dashboard right still find Mall comparison in the menu.
-- **Daily entry** menu (top of the sidebar): Footfall & parking, Outsourced manpower and Equipment status each open their form directly at `/entry/<form>` (links may add `?date=YYYY-MM-DD`; the page then keeps the open date and ticked days in the browser history, so the address stays clean and Refresh / Back still work). There is no date header: the bar above the day wheel shows the days ticked, "n of m submitted", ‹ This week › (previous / next week; month for footfall), Whole month, Today only and Clear, above a scrolling day wheel for the whole month showing which days are submitted (green), pending (amber) or upcoming (dashed). Scroll the wheel with the mouse wheel, by swiping, with its edge arrows or with ← →; the chosen day (or today) is centred. A month switcher (‹ Month ›, or click the month name to pick one) browses other months without leaving the open date, and "Back to …" returns to it. Each item is shown only to users who have that form's right.
+- **Top bar** (since Dec 2026), left to right: **Calendar · Dashboard · Footfall & parking · Outsourced manpower · Equipment status · PPM · Compliance · Masters · Admin**.
+  - Footfall & parking, Outsourced manpower and Equipment status each open a menu with **Daily entry · Dashboard · Reports**; PPM has **PPM schedules · Breakdowns & servicing · Dashboard**.
+  - A module's **Dashboard** opens the Dashboard on that module (`/dashboard?module=footfall|manpower|equipment|maintenance`) and highlights the module's tab; the **Dashboard** tab opens the module used last and also reaches Project comparison and Legal compliance.
+  - **Past data (Excel)** (right *Past data (Excel)*) is under **Masters**, after Bulk upload.
+  - Each menu item shows only with its right (a module's Dashboard needs the Dashboard right and that module's right); a menu left with one page opens it straight away.
+  - **Phones:** bottom bar **Entry · Calendar · Dashboard · PPM · More** – Entry lists today's forms, More holds every menu in the top bar's order.
+  - Mall comparison opens from the **Dashboard | Mall comparison** tabs at the top of the Dashboard (shown with the comparison right and 2+ malls); people without the Dashboard right still find Mall comparison in the menu.
+- **Daily entry** forms (in each module's menu, and **+ New entry**): Footfall & parking, Outsourced manpower and Equipment status each open their form directly at `/entry/<form>` (links may add `?date=YYYY-MM-DD`; the page then keeps the open date and ticked days in the browser history, so the address stays clean and Refresh / Back still work). There is no date header: the bar above the day wheel shows the days ticked, "n of m submitted", ‹ This week › (previous / next week; month for footfall), Whole month, Today only and Clear, above a scrolling day wheel for the whole month showing which days are submitted (green), pending (amber) or upcoming (dashed). Scroll the wheel with the mouse wheel, by swiping, with its edge arrows or with ← →; the chosen day (or today) is centred. A month switcher (‹ Month ›, or click the month name to pick one) browses other months without leaving the open date, and "Back to …" returns to it. Each item is shown only to users who have that form's right.
   - All three forms work on several days at once. Clicking a day in the wheel ticks or unticks it (up to 31). The quick buttons are This week, Whole month, Today only and Clear, and the ticked days are kept in the address (`&days=…`).
     - *Outsourced manpower* opens with the week (Mon–Sun) of the open date ticked. It uses the weekly sheet layout, with posts down the side and G / A / B / C / Abs / **Plan** / **Actual** for each ticked day. Plan is the planned manpower from the master (read-only); **Actual** is the manpower on duty that day, typed each day. **Enter / edit** fills several days in one go: one day is open and the others are folded, Excel keys work, and drafts are kept. For every post, G + A + B + C + Abs must **equal** its Actual MP, since each person on duty is either in a shift or absent; blank shift boxes count as 0 and Actual must be typed. Days saved before Actual existed show Actual = Plan. Short fall stays planned − present. The emailed report (table and DSR OSMP sheet) and the all-projects manpower report also show Plan and Actual. More than Actual turns the post's boxes red, fewer turns them amber, an alert names the posts and days, and Save stays off until every post on every day being saved adds up (the server rejects it too). One Save stores everything, all-or-nothing. The ‹ › arrows beside This week move by a week.
     - *Footfall & parking* opens with the month's filled dates plus the open date ticked, one row per date in the Sample DSR parking layout. **Enter / edit** turns every editable ticked date into a row of inputs, including its anomaly note. TOTAL and the ratios calculate live, and one Save stores every changed date, all-or-nothing; dates left blank aren't saved. The header arrows move by a month.
     - *Equipment status* works like manpower. It opens with the week of the open date ticked; equipment runs down the side and each ticked day sits side by side with Total No's / S / U/S / U/S from. Unserviceable items' remarks and target dates are listed under the sheet, and "Show only unserviceable" filters the rows. **Enter / edit** opens one day with all six boxes (Total No's, S, U/S, U/S from, target date, reason / remarks) while the other days fold to their U/S count; click a folded day to open it. S + U/S above Total No's is highlighted and blocks Save. One Save stores every changed day, all-or-nothing, keeping each day's report notes. The header arrows move by a week. NA marks equipment not configured for the mall on a day it wasn't reported.
   - **Download sheet / Upload sheet** (all three forms, above the sheet): Download sheet gives an Excel file for the ticked days in the same layout, already filled with what is saved; type in the yellow boxes (grey ones are information only, e.g. Plan) without adding, removing or moving rows or columns. Upload sheet reads it back and first shows a preview per date: **New**, **Will replace** (already saved – the audit log keeps both), **Unchanged**, **Empty** (nothing typed – skipped), **Locked** (outside the back-dating window or view-only) or **Error** (the reason, e.g. G + A + B + C + Abs not equal to Actual). **Save** then stores the New / Will replace dates in one go with the same rights, checks, version check and audit log as typing them on the screen; if someone saved one of those dates after the preview, nothing is saved and you upload again. A sheet only uploads on its own form and project.
-  - **Overview → Calendar** opens these pages. Clicking a day shows a small menu of its forms, with submitted or pending state, plus its maintenance jobs. A form chip opens that form for the date directly. Old `/day/<date>` links redirect to Daily entry.
+  - **Calendar** opens these pages. Clicking a day shows a small menu of its forms, with submitted or pending state, plus its maintenance jobs. A form chip opens that form for the date directly. Old `/day/<date>` links redirect to Daily entry.
   - **Enter** and **Edit** are separate buttons on all three forms:
     - **Enter** opens only the ticked days that are empty or half filled. Half filled means saved, but some manpower posts or equipment items have no figures. A saved footfall date is always complete.
     - **Edit** opens only the fully entered days.
@@ -511,7 +522,7 @@ Other features:
     - *Status on date (KPIs):* availability KPIs, service cards, a project-wise status table (click a project to narrow to it) and the inventory sheet. The reason column names the project.
     - *History:* 7 days, 14 days, 30 days, 3 months or 1 year of availability and U/S trends, an equipment × day grid of U/S units, and availability by project per day.
     - *Period report:* weekly / monthly / quarterly / half-yearly / yearly date-wise status, availability by project per date (or week / month), and what is down at period end, per project.
-  - Entering manpower for several days (the weekly sheet) is in **Daily entry → Outsourced manpower**. The old `/entry/manpower-week` address opens it.
+  - Entering manpower for several days (the weekly sheet) is in **Outsourced manpower → Daily entry**. The old `/entry/manpower-week` address opens it.
 
 ## Running it
 

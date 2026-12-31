@@ -22,7 +22,8 @@ from ..utils import ApiError, clean_str, json_body, natural_key, opt_date, to_in
 bp = Blueprint("compliance", __name__, url_prefix="/api")
 VIEW = ("renewals.view", "renewals.manage")
 MANAGE = ("renewals.manage",)
-MASTERS = ("renewals.manage", "masters.manage")
+DELETE = ("renewals.delete",)  # deleting a whole record (own projects only)
+MASTERS = ("masters.manage",)  # companies, categories & requirements, reminder ladder
 
 
 def _commit(msg="A record with this name already exists"):
@@ -38,6 +39,11 @@ def _acc():
     if a is None:
         a = g._cmp_access = Access(g.user)
     return a
+
+
+def _matrix_right(a):
+    """May change escalation matrices - only ever of the projects the user is assigned to (Access.malls)."""
+    return a.manage or g.user.has(*MASTERS)
 
 
 def _need_any_access():
@@ -272,7 +278,7 @@ def settings_get():
 
 
 @bp.put("/compliance/settings")
-@perm_required(*MANAGE)
+@perm_required(*MASTERS)  # one ladder for every project
 def settings_save():
     st = settings()
     data = json_body()
@@ -309,7 +315,7 @@ def _project(mall_id, need_manage=False):
     mall = a.malls.get(mall_id)
     if mall is None or not a.sees(mall_id):
         raise ApiError("Project not found", 404)
-    if need_manage and not (a.manage or g.user.has("masters.manage")):
+    if need_manage and not _matrix_right(a):
         raise ApiError("Only compliance managers can change the escalation matrix", 403)
     return mall
 
@@ -331,7 +337,7 @@ def matrix_get(mall_id):
         "users": [{"id": u.id, "name": u.display_name, "email": u.email, "role": u.role.name if u.role else ""}
                   for u in people if u.can_access_mall(mall.id)],
         "level_names": {str(k): v for k, v in LEVEL_NAMES.items()},
-        "can_edit": _acc().manage or g.user.has("masters.manage"),
+        "can_edit": _matrix_right(_acc()),
     })
 
 
@@ -432,7 +438,7 @@ def options():
         "states": [{"key": k, "label": v} for k, v in STATE_LABEL.items()],
         "stages": [{"key": k, "label": v} for k, v in STAGE_LABEL.items()],
         "due_window": settings().due_window,
-        "manage": a.manage, "masters": a.manage or g.user.has("masters.manage"),
+        "manage": a.manage, "masters": g.user.has(*MASTERS), "matrix": _matrix_right(a),
     })
 
 
@@ -554,7 +560,7 @@ def _detail(it):
         "sent_reminders": [{"date": iso(s.fire_date), "level": s.level, "status": s.status, "subject": s.subject,
                             "recipients": s.recipients, "error": s.error, "rule": s.rule_key} for s in sent],
         "documents": [d.to_dict() for d in it.documents],
-        "can_delete": a.manage,
+        "can_delete": g.user.has(*DELETE),
     }
 
 
@@ -631,7 +637,7 @@ def item_update(iid):
 
 
 @bp.delete("/compliance/items/<int:iid>")
-@perm_required(*MANAGE)
+@perm_required(*DELETE)
 def item_delete(iid):
     it = _item(iid)
     files = [_doc_path(d) for d in it.documents]
@@ -1193,7 +1199,7 @@ def notifications_read():
 # =========================================================================== escalation matrix: Excel (project-wise)
 def _matrix_editor():
     a = _acc()
-    if not (a.manage or g.user.has("masters.manage")):
+    if not _matrix_right(a):
         raise ApiError("Only compliance managers can download or upload the escalation matrix", 403)
     return a
 

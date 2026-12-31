@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { ChevronDown, FileSignature, Footprints, Gauge, Scale, UsersRound, Wrench } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
 import AnalyticsTabs from '../components/AnalyticsTabs'
 import { COLORS, ChartCard } from '../components/Charts'
 import { Empty, ErrorBox, Kpi, PageHeader, Spinner, Tip } from '../components/ui'
@@ -253,16 +253,20 @@ function Section({ title, children, note }) {
   )
 }
 
-// The dashboard's modules, shown one at a time with a button for each
-const MODULES = [['footfall', 'Footfall & parking'], ['manpower', 'Outsourced manpower'], ['equipment', 'Equipment status'],
-  ['compare', 'Project comparison'], ['maintenance', 'AMC / PPM maintenance'], ['renewals', 'Legal compliance']]
+// The dashboard's modules, shown one at a time with a button for each (icons as in the top bar menus)
+const MODULES = [['footfall', 'Footfall & parking', Footprints], ['manpower', 'Outsourced manpower', UsersRound],
+  ['equipment', 'Equipment status', Gauge], ['compare', 'Project comparison', Scale],
+  ['maintenance', 'AMC / PPM maintenance', Wrench], ['renewals', 'Legal compliance', FileSignature]]
 const MODULE_KEY = 'fm_dash_module'
 
 export default function Dashboard() {
   const { malls, can, has, compliance } = useApp()
   const [mall, setMall] = useState('all')
-  // ?module=… (links in emails) opens that module; otherwise the one used last
-  const [picked, setPicked] = useState(() => new URLSearchParams(window.location.search).get('module') || localStorage.getItem(MODULE_KEY) || 'footfall')
+  // ?module=… (links in emails and each module's Dashboard in the top bar) opens that module; otherwise the one used last
+  const [params, setParams] = useSearchParams()
+  const urlModule = params.get('module')
+  const [picked, setPicked] = useState(() => urlModule || localStorage.getItem(MODULE_KEY) || 'footfall')
+  useEffect(() => { if (urlModule) { setPicked(urlModule); localStorage.setItem(MODULE_KEY, urlModule) } }, [urlModule])
   const [preset, setPreset] = useState('30')
   const [custom, setCustom] = useState(() => PRESETS[1].range(todayISO()))
   const [showKpis, setShowKpis] = useState(false)  // KPI cards start hidden: graphs come straight under the filters
@@ -281,11 +285,18 @@ export default function Dashboard() {
   }
   const modules = MODULES.filter(([k]) => shown[k])
   const mod = shown[picked] ? picked : modules[0]?.[0]  // the remembered module, or the first one available
-  const pick = (k) => { setPicked(k); localStorage.setItem(MODULE_KEY, k) }
+  const pick = (k) => {
+    setPicked(k)
+    localStorage.setItem(MODULE_KEY, k)
+    // opened from a module's menu: the address (and so the highlighted top bar tab) follows the module picked here
+    if (urlModule) setParams((p) => { const n = new URLSearchParams(p); n.set('module', k); return n }, { replace: true })
+  }
   const moduleBar = modules.length > 1 && (
     <div className="seg seg-lg dash-modules" role="tablist" aria-label="Dashboard modules">
-      {modules.map(([k, l]) => (
-        <button key={k} type="button" role="tab" aria-selected={mod === k} className={mod === k ? 'active' : ''} onClick={() => pick(k)}>{l}</button>
+      {modules.map(([k, l, Icon]) => (
+        <button key={k} type="button" role="tab" aria-selected={mod === k} className={mod === k ? 'active' : ''} onClick={() => pick(k)}>
+          <Icon size={16} aria-hidden="true" />{l}
+        </button>
       ))}
     </div>
   )

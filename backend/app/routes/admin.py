@@ -7,6 +7,7 @@ from flask import Blueprint, Response, g, jsonify, request
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
+from ..assets import ensure_assets
 from ..audit import audit, diff
 from ..auth import perm_required
 from ..db import db_session, leftover_links
@@ -442,6 +443,9 @@ def mall_config_save(mall_id, kind):
     if changes:
         audit("mall_config_updated", f"{kind.title()} configuration updated for {mall.name}",
               entity=f"{kind}_config", entity_id=mall.id, mall=mall, details={"changes": changes})
+    if kind == "equipment":
+        db_session.flush()
+        ensure_assets(mall.id)  # PPM units follow the new counts at once
     db_session.commit()
     return mall_config_get(mall_id, kind)
 
@@ -465,6 +469,9 @@ def mall_config_copy(mall_id):
             db_session.add(Link(mall_id=target.id, **{fk: getattr(l, fk), qty: getattr(l, qty)}))
     audit("mall_config_copied", f"Copied {', '.join(kinds)} configuration from {source.name} to {target.name}",
           entity="mall_config", entity_id=target.id, mall=target)
+    if "equipment" in kinds:
+        db_session.flush()
+        ensure_assets(target.id)  # PPM units follow the copied counts
     db_session.commit()
     return jsonify({"message": f"Configuration copied from {source.name}"})
 

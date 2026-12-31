@@ -1,6 +1,7 @@
 import { Lock } from 'lucide-react'
 
-/** Same implications as the server: edit ⇒ view, any maintenance right ⇒ view, override ⇒ schedules. */
+/** Same implications as the server: edit ⇒ view, any maintenance right ⇒ view, override ⇒ schedules,
+ *  delete compliance records ⇒ manage + view compliance. */
 export function expandRights(keys) {
   const out = new Set(keys)
   let grew = true
@@ -11,6 +12,7 @@ export function expandRights(keys) {
       if (k.endsWith('.edit')) add.push(k.replace('.edit', '.view'))
       if ((k.startsWith('maintenance.') || k.startsWith('ppm_plan.')) && k !== 'maintenance.view') add.push('maintenance.view')
       if (k === 'ppm_plan.override') add.push('maintenance.schedules')
+      if (k === 'renewals.delete') add.push('renewals.manage', 'renewals.view')
       for (const a of add) if (!out.has(a)) { out.add(a); grew = true }
     }
   }

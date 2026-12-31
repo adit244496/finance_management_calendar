@@ -188,7 +188,12 @@ def seed_basics():
     _seed_master(EquipmentCategory, EquipmentItem, EQUIPMENT_MASTER)
     from .segments import ensure_segments
     ensure_segments()  # segment master (Malls, Business Parks …) + any segment projects already use
-    from .assets import clear_auto_ppm_titles
+    from .assets import clear_auto_ppm_titles, sync_all_assets
+    units = sync_all_assets()  # PPM units = the equipment allocation (extra units switched off, missing ones made)
+    if units.get("off") or units.get("on"):
+        log.warning("PPM units: %d switched off (above the project's allocated count or no longer allocated), "
+                    "%d switched back on, %d created - to match Project configuration",
+                    units.get("off", 0), units.get("on", 0), units.get("created", 0))
     cleared = clear_auto_ppm_titles()  # PPM Title = actual asset name: drop old auto-made schedule names
     if cleared:
         log.warning("PPM schedules: cleared %d auto-made Title(s) such as 'Quarterly HRW PPM' (Title now holds the "

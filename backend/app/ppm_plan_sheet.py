@@ -262,7 +262,7 @@ def build(mall, fy, data) -> bytes:
         "   Weekly needs no marks (it runs every week). Clear a box to remove that week.",
         "5. Green (done) and grey (skipped) weeks show the letter of a job already recorded - they cannot be changed here.",
         "   Plain grey boxes are information only too: weeks before a schedule starts and the weekly W.",
-        "6. Upload the file in Maintenance → PPM schedules → Year planner → Upload sheet. You will see what changes",
+        "6. Upload the file in PPM → PPM schedules → Year planner → Upload sheet. You will see what changes",
         "   for each equipment (and any mistakes) before anything is saved.",
     ], 1):
         how.cell(row=i, column=1, value=line).font = Font(bold=(i == 1), size=12 if i == 1 else 11)
@@ -503,7 +503,7 @@ def build_template(fy, title) -> bytes:
         "   Yearly = Y once in the year · Half-yearly = H once in each half · Quarterly = Q once in each quarter ·",
         "   Monthly = M once in each month. Weekly needs no letters (it runs every week).",
         "   A letter that does not match the FREQUENCY turns red and is refused on upload.",
-        "8. Upload it on Maintenance → PPM schedules → Year planner → Upload sheet. You see every change, project by",
+        "8. Upload it on PPM → PPM schedules → Year planner → Upload sheet. You see every change, project by",
         "   project, before anything is saved. Equipment that is not in the file keeps its current plan.",
         "   An equipment can have two rows with different frequencies (e.g. Monthly and Yearly).",
     ], 1):

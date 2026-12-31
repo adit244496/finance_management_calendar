@@ -1,15 +1,17 @@
-"""Past data from Excel (Daily entry -> Past data): templates for any past date range, filled by every project and
-uploaded by an administrator. See app/past_data.py for the layouts and rules."""
+"""Past data from Excel (Masters -> Past data): templates for any past date range, filled by every project and
+uploaded by someone with the "Past data (Excel)" right (administrators have it) - for their own projects only.
+See app/past_data.py for the layouts and rules."""
 import json
 
 from flask import Blueprint, Response, g, jsonify, request
 
-from ..auth import admin_required
+from ..auth import perm_required
 from ..past_data import KINDS, build, check_range, dsr_run, ppm_run, read
 from ..utils import ApiError, accessible_malls, parse_date
 
 bp = Blueprint("past_data", __name__, url_prefix="/api/past-data")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+PAST_DATA = ("past_data.upload",)  # administrators have every right
 FILE_NAMES = {"footfall": "Footfall_Parking", "manpower": "Manpower", "equipment": "Equipment_Status", "ppm": "Monthly_PPM"}
 
 
@@ -27,7 +29,7 @@ def _malls():
 
 
 @bp.get("/<kind>/template.xlsx")
-@admin_required
+@perm_required(*PAST_DATA)
 def template(kind):
     """The blank template of `kind` for ?from=&to= (dates filled in, everything else typed by the projects)."""
     _kind(kind)
@@ -56,7 +58,7 @@ def _names(field):
 
 
 @bp.post("/<kind>/check")
-@admin_required
+@perm_required(*PAST_DATA)
 def check(kind):
     """Preview of the uploaded file: per project + date (DSR) or per row (PPM) what saving would do. Nothing kept."""
     _kind(kind)
@@ -69,7 +71,7 @@ def check(kind):
 
 
 @bp.post("/<kind>/save")
-@admin_required
+@perm_required(*PAST_DATA)
 def save(kind):
     """DSR: save every new day in one go (refused while any row has a mistake).
     PPM: rows=[excel rows of this batch] + their photos (files 'photos' with names in 'batch_names'); the whole

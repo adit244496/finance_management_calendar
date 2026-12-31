@@ -28,28 +28,45 @@ export const PRODUCT_NAME = 'Facility Management Software'
 // mall dots: the chart palette's first hues (kept here so the frame does not load the chart library)
 const MALL_DOTS = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948']
 
+/** Today's Daily entry forms (the orange New entry button and the phone's Entry button). */
+const ENTRY = [
+  { to: '/entry/footfall', icon: Footprints, label: 'Footfall & parking', hint: 'Footfall, vehicles & collection', show: (a) => a.can('footfall') },
+  { to: '/entry/manpower', icon: UsersRound, label: 'Outsourced manpower', hint: 'G / A / B / C / Abs per post', show: (a) => a.can('manpower') },
+  { to: '/entry/equipment', icon: Gauge, label: 'Equipment status', hint: 'Serviceable / unserviceable units', show: (a) => a.can('equipment') },
+]
+// Dashboard modules that have their own tab in the top bar (opened as /dashboard?module=<key>)
+const MODULE_DASH = ['footfall', 'manpower', 'equipment', 'maintenance']
+const dashLink = (key, hint) => ({ to: `/dashboard?module=${key}`, dash: key, icon: LayoutDashboard, label: 'Dashboard', hint,
+  show: (a) => a.has('dashboard.view') && a.can(key) })
+
+// The top bar, left to right: Calendar · Dashboard · one tab per module (Daily entry · Dashboard · Reports) · PPM ·
+// Compliance · Masters · Admin.
 const NAV = [
-  { group: 'Daily entry', icon: ClipboardPen, items: [
-    { to: '/entry/footfall', icon: Footprints, label: 'Footfall & parking', hint: 'Footfall, vehicles & collection', show: (a) => a.can('footfall') },
-    { to: '/entry/manpower', icon: UsersRound, label: 'Outsourced manpower', hint: 'G / A / B / C / Abs per post', show: (a) => a.can('manpower') },
-    { to: '/entry/equipment', icon: Gauge, label: 'Equipment status', hint: 'Serviceable / unserviceable units', show: (a) => a.can('equipment') },
-    // administrators: blank Excel templates for past dates (DSRs + monthly PPM) shared with every project, uploaded back
-    { to: '/past-data', icon: History, label: 'Past data (Excel)', hint: 'Templates for past dates · DSR & PPM', show: (a) => a.isAdmin },
-  ] },
   { group: 'Overview', flat: true, items: [
+    { to: '/calendar', icon: CalendarDays, label: 'Calendar', show: () => true },
     // Mall comparison opens from a tab on the Dashboard (it stays in the menu only for people without the Dashboard)
     { to: '/dashboard', also: ['/compare'], icon: LayoutDashboard, label: 'Dashboard', show: (a) => a.has('dashboard.view') },
-    { to: '/calendar', icon: CalendarDays, label: 'Calendar', show: () => true },
     { to: '/compare', icon: Scale, label: 'Project comparison', show: (a) => canCompare(a) && !a.has('dashboard.view') },
   ] },
-  { group: 'Reports', icon: FileSpreadsheet, items: [
-    { to: '/reports/footfall', icon: FileSpreadsheet, label: 'Footfall & parking', hint: 'Register & period reports', show: (a) => a.can('footfall') },
-    { to: '/reports/manpower-week', icon: UsersRound, label: 'Outsourced manpower', hint: 'Weekly sheets & shortfall', show: (a) => a.can('manpower') },
-    { to: '/reports/equipment', icon: Wrench, label: 'Equipment status', hint: 'Status, history & remarks', show: (a) => a.can('equipment') },
+  { group: 'Footfall & parking', short: 'Footfall', icon: Footprints, items: [
+    { ...ENTRY[0], icon: ClipboardPen, label: 'Daily entry' },
+    dashLink('footfall', 'Footfall, vehicles & collection charts'),
+    { to: '/reports/footfall', icon: FileSpreadsheet, label: 'Reports', hint: 'Register & period reports', show: (a) => a.can('footfall') },
   ] },
-  { group: 'Maintenance', icon: Wrench, badge: 'ppm_overdue', items: [
-    { to: '/maintenance/requests', icon: Hammer, label: 'Breakdowns & servicing', hint: 'Report and track repairs', show: (a) => a.can('maintenance') },
+  { group: 'Outsourced manpower', short: 'Manpower', icon: UsersRound, items: [
+    { ...ENTRY[1], icon: ClipboardPen, label: 'Daily entry' },
+    dashLink('manpower', 'Deployment & shortfall charts'),
+    { to: '/reports/manpower-week', icon: FileSpreadsheet, label: 'Reports', hint: 'Weekly sheets & shortfall', show: (a) => a.can('manpower') },
+  ] },
+  { group: 'Equipment status', short: 'Equipment', icon: Gauge, items: [
+    { ...ENTRY[2], icon: ClipboardPen, label: 'Daily entry' },
+    dashLink('equipment', 'Serviceable / unserviceable charts'),
+    { to: '/reports/equipment', icon: FileSpreadsheet, label: 'Reports', hint: 'Status, history & remarks', show: (a) => a.can('equipment') },
+  ] },
+  { group: 'PPM', icon: Wrench, badge: 'ppm_overdue', items: [
     { to: '/maintenance/schedules', icon: ClipboardList, label: 'PPM schedules', hint: 'Schedules, planner & compliance', show: (a) => a.can('maintenance') },
+    { to: '/maintenance/requests', icon: Hammer, label: 'Breakdowns & servicing', hint: 'Report and track repairs', show: (a) => a.can('maintenance') },
+    dashLink('maintenance', 'Overdue, due & done PPM jobs'),
   ] },
   { group: 'Compliance', icon: FileSignature, badge: 'compliance_due', badgeTone: 'amber', items: [
     { to: '/compliance', icon: FileSignature, label: 'Compliance register', hint: 'Licences, approvals & insurance', show: (a) => a.has('renewals.view', 'renewals.manage') || a.compliance },
@@ -61,9 +78,12 @@ const NAV = [
     { to: '/admin/manpower-master', icon: Users, label: 'Manpower master', show: (a) => a.has('masters.manage') },
     { to: '/admin/equipment-master', icon: Boxes, label: 'Equipment master', show: (a) => a.has('masters.manage') },
     { to: '/admin/mall-config', icon: Network, label: 'Project configuration', show: (a) => a.has('masters.manage') },
-    { to: '/admin/companies', icon: Building2, label: 'Companies', show: (a) => a.has('renewals.manage', 'masters.manage') },
-    { to: '/admin/compliance-requirements', icon: FileSignature, label: 'Compliance requirements', show: (a) => a.has('renewals.manage', 'masters.manage') },
+    { to: '/admin/companies', icon: Building2, label: 'Companies', show: (a) => a.has('masters.manage') },
+    { to: '/admin/compliance-requirements', icon: FileSignature, label: 'Compliance requirements', show: (a) => a.has('masters.manage') },
     { to: '/admin/bulk-upload', icon: FileUp, label: 'Bulk upload', show: (a) => a.has('bulk.upload') },
+    // right "Past data (Excel)" (administrators have it): blank Excel templates for past dates (DSRs + monthly PPM)
+    // shared with every project, uploaded back - for the user's own projects
+    { to: '/past-data', icon: History, label: 'Past data (Excel)', hint: 'Templates for past dates · DSR & PPM', show: (a) => a.has('past_data.upload') },
   ] },
   { group: 'Admin', icon: ShieldCheck, items: [
     { to: '/admin/users', icon: KeyRound, label: 'Users', show: (a) => a.has('users.manage') },
@@ -78,8 +98,18 @@ const NAV = [
 
 
 const under = (pathname, to) => pathname === to || pathname.startsWith(`${to}/`)
-/** A menu item is current on its own page and on the pages it holds (Dashboard → Mall comparison). */
-const isCurrent = (i, pathname) => under(pathname, i.to) || (i.also || []).some((t) => under(pathname, t))
+/** The module whose Dashboard link was followed (/dashboard?module=footfall …), if it has its own tab. */
+const dashOf = (search) => {
+  const m = new URLSearchParams(search || '').get('module')
+  return MODULE_DASH.includes(m) ? m : null
+}
+/** A menu item is current on its own page and on the pages it holds (Dashboard → Mall comparison). A module's
+ *  Dashboard link is current while that module's dashboard is open from it; the Dashboard tab the rest of the time. */
+const isCurrent = (i, pathname, search) => {
+  if (i.dash) return pathname === '/dashboard' && dashOf(search) === i.dash
+  if (i.to === '/dashboard' && pathname === '/dashboard' && dashOf(search)) return false
+  return under(pathname, i.to) || (i.also || []).some((t) => under(pathname, t))
+}
 
 /** The menu as tabs: flat groups (Overview) give one tab per page; one-page groups link straight to it. */
 function useTabs(app) {
@@ -89,13 +119,13 @@ function useTabs(app) {
       const items = g.items.filter((i) => i.show(app))
       if (!items.length) return
       if (g.flat) items.forEach((i, k) => tabs.push({ key: i.to, label: i.label, icon: i.icon, to: i.to, items: [i], sep: g.sep && k === 0 }))
-      else if (items.length === 1) tabs.push({ key: g.group, label: g.group, icon: g.icon, to: items[0].to, items, badge: g.badge, badgeTone: g.badgeTone, sep: g.sep })
-      else tabs.push({ key: g.group, label: g.group, icon: g.icon, items, badge: g.badge, badgeTone: g.badgeTone, sep: g.sep })
+      else if (items.length === 1) tabs.push({ key: g.group, label: g.group, short: g.short, icon: g.icon, to: items[0].to, items, badge: g.badge, badgeTone: g.badgeTone, sep: g.sep })
+      else tabs.push({ key: g.group, label: g.group, short: g.short, icon: g.icon, items, badge: g.badge, badgeTone: g.badgeTone, sep: g.sep })
     })
     return tabs
   }, [app])
 }
-const tabActive = (t, pathname) => t.items.some((i) => isCurrent(i, pathname)) || (t.to === '/calendar' && (pathname === '/' || pathname.startsWith('/day/')))
+const tabActive = (t, pathname, search) => t.items.some((i) => isCurrent(i, pathname, search)) || (t.to === '/calendar' && (pathname === '/' || pathname.startsWith('/day/')))
 
 /** Closes a popup on an outside click or Escape. */
 function useDismiss(open, close) {
@@ -217,14 +247,15 @@ function UserMenu() {
 }
 
 /** One module tab; groups with several pages open a menu panel. */
-function ModuleTab({ t, pathname, status, open, setOpen }) {
-  const active = tabActive(t, pathname)
+function ModuleTab({ t, pathname, search, status, open, setOpen }) {
+  const active = tabActive(t, pathname, search)
   const Icon = t.icon
   const badge = t.badge && status?.[t.badge] ? status[t.badge] : 0
   const inner = (
     <>
       <Icon size={16} className="tab-ic" aria-hidden />
-      <span>{t.label}</span>
+      {/* the short name (Footfall, Manpower …) only when the full row does not fit (.modbar.fit-3) */}
+      {t.short ? <><span className="tab-full">{t.label}</span><span className="tab-short" title={t.label}>{t.short}</span></> : <span>{t.label}</span>}
       {badge > 0 && <span className={`tab-badge ${t.badgeTone === 'amber' ? 'is-amber' : ''}`}>{badge}</span>}
     </>
   )
@@ -241,7 +272,7 @@ function ModuleTab({ t, pathname, status, open, setOpen }) {
           <div className="mod-panel-h">{t.label}</div>
           <div className="mod-panel-grid">
             {t.items.map((i) => (
-              <Link key={i.to} to={i.to} role="menuitem" className={`mod-item ${isCurrent(i, pathname) ? 'on' : ''}`}>
+              <Link key={i.to} to={i.to} role="menuitem" className={`mod-item ${isCurrent(i, pathname, search) ? 'on' : ''}`}>
                 <span className="mod-item-ic"><i.icon size={17} aria-hidden /></span>
                 <span><b>{i.label}</b>{i.hint && <small>{i.hint}</small>}</span>
               </Link>
@@ -258,7 +289,7 @@ function NewEntry({ app }) {
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
   const ref = useDismiss(open, close)
-  const forms = NAV[0].items.filter((i) => i.show(app) && app.can(i.to.split('/').pop(), 'edit'))
+  const forms = ENTRY.filter((i) => i.show(app) && app.can(i.to.split('/').pop(), 'edit'))
   if (!forms.length) return null
   return (
     <div className="mod-drop new-entry" ref={ref}>
@@ -283,14 +314,15 @@ function NewEntry({ app }) {
   )
 }
 
-/** Steps the module bar takes, one at a time, while its tabs do not fit (see .modbar.fit-N in styles-deck.css). */
-const FIT_STEPS = 3
+/** Steps the module bar takes, one at a time, while its tabs do not fit (see .modbar.fit-N in styles-deck.css):
+ *  tighter spacing, smaller text, short module names, no date chip, then a second row. */
+const FIT_STEPS = 5
 
-function ModuleBar({ app, tabs, pathname, status }) {
+function ModuleBar({ app, tabs, pathname, search, status }) {
   const [open, setOpen] = useState(null)
   const close = useCallback(() => setOpen(null), [])
   const ref = useDismiss(!!open, close)
-  useEffect(() => setOpen(null), [pathname])
+  useEffect(() => setOpen(null), [pathname, search])
   // The tabs depend on the user's rights, so a fixed breakpoint cannot know when they collide with the date
   // and New entry: measure instead, and compact one step at a time until nothing overlaps.
   const [fit, setFit] = useState(0)
@@ -319,7 +351,7 @@ function ModuleBar({ app, tabs, pathname, status }) {
         {tabs.map((t) => (
           <div key={t.key} className="mod-slot">
             {t.sep && <span className="mod-sep" aria-hidden />}
-            <ModuleTab t={t} pathname={pathname} status={status} open={open} setOpen={setOpen} />
+            <ModuleTab t={t} pathname={pathname} search={search} status={status} open={open} setOpen={setOpen} />
           </div>
         ))}
       </div>
@@ -356,16 +388,16 @@ function StatusStrip({ status, at, reload }) {
   )
 }
 
-/** Phones: app-style bar at the bottom (Entry · Calendar · Dashboard · Maintenance · More). */
-function BottomBar({ app, tabs, pathname, status, onSheet }) {
-  const entry = NAV[0].items.filter((i) => i.show(app))
-  const maint = tabs.find((t) => t.key === 'Maintenance')
+/** Phones: app-style bar at the bottom (Entry · Calendar · Dashboard · PPM · More); More holds the top bar's menus. */
+function BottomBar({ app, tabs, pathname, search, status, onSheet }) {
+  const entry = ENTRY.filter((i) => i.show(app))
+  const maint = tabs.find((t) => t.key === 'PPM')
   const slots = [
     entry.length && { key: 'entry', label: 'Entry', icon: ClipboardPen, active: entry.some((i) => isCurrent(i, pathname)),
       ...(entry.length === 1 ? { to: entry[0].to } : { sheet: 'entry' }) },
     { key: 'cal', label: 'Calendar', icon: CalendarDays, to: '/calendar', active: pathname === '/calendar' || pathname === '/' },
-    app.has('dashboard.view') && { key: 'dash', label: 'Dashboard', icon: LayoutDashboard, to: '/dashboard', active: under(pathname, '/dashboard') || under(pathname, '/compare') },
-    maint && { key: 'maint', label: 'Maintenance', icon: Wrench, sheet: 'maint', badge: status?.ppm_overdue, active: tabActive(maint, pathname) },
+    app.has('dashboard.view') && { key: 'dash', label: 'Dashboard', icon: LayoutDashboard, to: '/dashboard', active: (under(pathname, '/dashboard') && !dashOf(search)) || under(pathname, '/compare') },
+    maint && { key: 'maint', label: 'PPM', icon: Wrench, sheet: 'maint', badge: status?.ppm_overdue, active: tabActive(maint, pathname, search) },
     { key: 'more', label: 'More', icon: Ellipsis, sheet: 'more', active: false },
   ].filter(Boolean)
   return (
@@ -385,12 +417,12 @@ function BottomBar({ app, tabs, pathname, status, onSheet }) {
   )
 }
 
-/** Bottom sheet with a group of pages (Entry / Maintenance) or the whole menu (More). */
-function NavSheet({ which, app, tabs, pathname, onClose }) {
+/** Bottom sheet with a group of pages (Entry / PPM) or the whole menu, grouped like the top bar (More). */
+function NavSheet({ which, app, tabs, pathname, search, onClose }) {
   if (!which) return null
   let groups
-  if (which === 'entry') groups = [{ label: 'Daily entry', items: NAV[0].items.filter((i) => i.show(app)) }]
-  else if (which === 'maint') groups = [{ label: 'Maintenance', items: tabs.find((t) => t.key === 'Maintenance')?.items || [] }]
+  if (which === 'entry') groups = [{ label: 'Daily entry', items: ENTRY.filter((i) => i.show(app)) }]
+  else if (which === 'maint') groups = [{ label: 'PPM', items: tabs.find((t) => t.key === 'PPM')?.items || [] }]
   else {
     groups = NAV.map((g) => ({ label: g.flat ? 'Overview' : g.group, items: g.items.filter((i) => i.show(app)) })).filter((g) => g.items.length)
     groups.push({ label: 'You', items: [{ to: '/account', icon: KeyRound, label: 'My account' }] })
@@ -409,7 +441,7 @@ function NavSheet({ which, app, tabs, pathname, onClose }) {
               {which === 'more' && <div className="sheet-label">{g.label}</div>}
               <div className="sheet-grid">
                 {g.items.map((i) => (
-                  <Link key={i.to} to={i.to} className={`sheet-item ${isCurrent(i, pathname) ? 'on' : ''}`} onClick={onClose}>
+                  <Link key={i.to} to={i.to} className={`sheet-item ${isCurrent(i, pathname, search) ? 'on' : ''}`} onClick={onClose}>
                     <span className="mod-item-ic"><i.icon size={18} aria-hidden /></span>
                     <span>{i.label}</span>
                   </Link>
@@ -528,7 +560,7 @@ export default function Layout() {
     && !loc.pathname.startsWith('/reports')  // reports have their own project filter on the page
     // the PPM schedule list has its own project filter (the year planner and monthly sheet keep the picker)
     && !(loc.pathname === '/maintenance/schedules' && (new URLSearchParams(loc.search).get('view') || defaultScheduleView()) === 'list')
-  useEffect(() => setSheet(null), [loc.pathname])
+  useEffect(() => setSheet(null), [loc.pathname, loc.search])
   const mainRef = useRef(null)
   const [headerSlot, setHeaderSlot] = useState(null) // the status line's title spot (PageHeader portals into it)
   useEffect(() => watchTables(mainRef.current), []) // phones: list tables become stacked cards
@@ -560,7 +592,7 @@ export default function Layout() {
             <UserMenu />
           </div>
         </div>
-        <ModuleBar app={app} tabs={tabs} pathname={loc.pathname} status={status} />
+        <ModuleBar app={app} tabs={tabs} pathname={loc.pathname} search={loc.search} status={status} />
       </header>
       {/* one line: the page title (+ the page's buttons, placed here by PageHeader) on the left, today's status on the right */}
       <div className="ticker">
@@ -576,8 +608,8 @@ export default function Layout() {
         <HeaderSlot.Provider value={headerSlot}>{wrongMall ? null : <Outlet />}</HeaderSlot.Provider>
       </main>
 
-      <BottomBar app={app} tabs={tabs} pathname={loc.pathname} status={status} onSheet={setSheet} />
-      <NavSheet which={sheet} app={app} tabs={tabs} pathname={loc.pathname} onClose={() => setSheet(null)} />
+      <BottomBar app={app} tabs={tabs} pathname={loc.pathname} search={loc.search} status={status} onSheet={setSheet} />
+      <NavSheet which={sheet} app={app} tabs={tabs} pathname={loc.pathname} search={loc.search} onClose={() => setSheet(null)} />
 
       <LeaveGuard />
       <Assistant />

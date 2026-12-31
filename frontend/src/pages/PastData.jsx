@@ -6,7 +6,7 @@ import { useApp } from '../lib/context'
 import { addDaysISO, fmtDate, todayISO } from '../lib/format'
 
 /**
- * Past data from Excel (administrators): blank templates for any past date range - by default 1 April of this
+ * Past data from Excel (right "Past data (Excel)"; administrators have it): blank templates for any past date range - by default 1 April of this
  * financial year to yesterday - that are shared with every project. Only the dates are filled in; each project
  * types its PROJECT CODE and figures (one file can hold several projects). The upload is checked first (a preview
  * per project + date, or per PPM job) and saved only when no row has a mistake; days already saved and PPM jobs

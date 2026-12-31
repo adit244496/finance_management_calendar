@@ -583,7 +583,7 @@ def ppm_run(rows, malls, photo_names, save_rows=None, files=None):
             scheds = [s for s in mp.scheds.get(asset.id, []) if not freq or s.frequency == freq]
             if not scheds:
                 raise ApiError(f"{asset.name} has no active {FREQ_LABELS.get(freq, '') + ' ' if freq else ''}PPM schedule "
-                               "(Maintenance → PPM schedules)")
+                               "(PPM → PPM schedules)")
             # the job of the same period as the date (planned week / week / month / quarter / half-year / year)
             open_, closed = [], []
             for s in scheds:

@@ -129,16 +129,21 @@
 .mod-right { margin-left: auto; display: flex; align-items: center; gap: 10px; padding-left: 12px; }
 .modbar .today-chip { display: inline-flex; background: transparent; border: 1px solid var(--line); height: 34px; padding: 0 12px; font-weight: 600; }
 .btn-new { height: 36px; }
-/* tabs that do not fit (measured in ModuleBar): nothing is hidden - first tighter spacing, then the tabs wrap
-   onto a second line while the date and New entry stay at the right */
+/* tabs that do not fit (measured in ModuleBar), one step at a time: tighter spacing, smaller text, short module
+   names (Footfall · Manpower · Equipment; the menus keep the full names), no date chip, and only then the tabs
+   wrap onto a second line while New entry stays at the right */
+.mod-tab .tab-short { display: none; }
 .modbar.fit-1 .mod-tab { padding: 0 10px; }
 .modbar.fit-1 .mod-sep { margin: 13px 4px; }
 .modbar.fit-2 .mod-tab { padding: 0 8px; gap: 6px; font-size: 13px; }
 .modbar.fit-2 .mod-right { gap: 8px; padding-left: 8px; }
 .modbar.fit-2 .today-chip { padding: 0 9px; }
-.modbar.fit-3 .mod-tabs { flex: 1 1 0; flex-wrap: wrap; align-content: center; padding: 3px 0; }
-.modbar.fit-3 .mod-tab { min-height: 42px; }
-.modbar.fit-3 .mod-sep { display: none; } /* a divider can land at the start of the second line */
+.modbar.fit-3 .mod-tab .tab-full { display: none; }
+.modbar.fit-3 .mod-tab .tab-short { display: inline; }
+.modbar.fit-4 .today-chip { display: none; }
+.modbar.fit-5 .mod-tabs { flex: 1 1 0; flex-wrap: wrap; align-content: center; padding: 3px 0; }
+.modbar.fit-5 .mod-tab { min-height: 42px; }
+.modbar.fit-5 .mod-sep { display: none; } /* a divider can land at the start of the second line */
 @keyframes deckdrop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 
 /* primary actions in Ambuja orange */

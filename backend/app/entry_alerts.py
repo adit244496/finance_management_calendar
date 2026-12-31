@@ -147,7 +147,7 @@ def message(mall, form, missing, partial):
         lines.append("Not filled: " + ", ".join(_day(d) for d in missing))
     if partial:
         lines.append("Half filled: " + ", ".join(_day(d) for d in partial))
-    lines.append(f"Please complete them in Daily entry → {FORM_TITLES[form]} for {mall.name}.")
+    lines.append(f"Please complete them in {FORM_TITLES[form]} → Daily entry for {mall.name}.")
     days = sorted(missing + partial)[-MAX_LINK_DAYS:]
     link = f"/entry/{form}?date={days[-1].isoformat()}&days={','.join(d.isoformat() for d in days)}&mall={mall.id}"
     return title, "\n".join(lines), link

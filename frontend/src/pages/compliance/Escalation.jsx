@@ -60,8 +60,12 @@ export default function Escalation() {
   const save = async () => {
     setBusy(true)
     try {
-      const r = await api(`/compliance/matrix/${mid}`, { method: 'PUT', body: { levels: m.levels, default_updated_by: m.default_updated_by,
-        categories: m.categories.map((c) => ({ id: c.id, level2: c.level2, updated_by: c.updated_by })) } })
+      const r = await api(`/compliance/matrix/${mid}`, {
+        method: 'PUT', body: {
+          levels: m.levels, default_updated_by: m.default_updated_by,
+          categories: m.categories.map((c) => ({ id: c.id, level2: c.level2, updated_by: c.updated_by }))
+        }
+      })
       setM(JSON.parse(JSON.stringify(r)))
       notify(`Escalation matrix of ${r.mall.code} saved`)
       reload()
@@ -76,7 +80,7 @@ export default function Escalation() {
     <>
       <PageHeader eyebrow="Legal compliance" title="Escalation matrix"
         subtitle="Who is told before a licence expires, who is escalated to, and who keeps each project's register up to date">
-        {opts?.masters && (
+        {opts?.matrix && (
           <details className="dl-menu">
             <summary className="btn"><FileSpreadsheet size={15} /> Excel template <ChevronDown size={14} aria-hidden /></summary>
             <div className="dl-menu-list" onClick={(e) => e.currentTarget.parentElement.removeAttribute('open')}>
@@ -86,7 +90,7 @@ export default function Escalation() {
             </div>
           </details>
         )}
-        {opts?.masters && <button className="btn" onClick={() => setImporting(true)}><Upload size={15} /> Upload matrix</button>}
+        {opts?.matrix && <button className="btn" onClick={() => setImporting(true)}><Upload size={15} /> Upload matrix</button>}
         <Link className="btn" to="/compliance">Compliance register</Link>
       </PageHeader>
       {importing && <MatrixImport notify={notify} onClose={() => setImporting(false)}
@@ -147,7 +151,7 @@ export default function Escalation() {
           )}
         </section>
       )}
-      <Ladder canEdit={!!opts?.manage} notify={notify} />
+      <Ladder canEdit={!!opts?.masters} notify={notify} />
     </>
   )
 }

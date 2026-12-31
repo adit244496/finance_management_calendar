@@ -94,7 +94,7 @@ export default function Compliance() {
     <>
       <PageHeader eyebrow="Legal compliance" title="Legal compliance register"
         subtitle="Statutory licences, approvals, NOCs and insurance of each project – status worked out from the expiry dates, reminders up the escalation ladder">
-        {opts?.masters && <Link className="btn" to="/compliance/escalation">Escalation matrix</Link>}
+        {opts?.matrix && <Link className="btn" to="/compliance/escalation">Escalation matrix</Link>}
         {canAdd && <button className="btn" onClick={() => setChecklist(true)} disabled={!opts.requirements.length}
           title={opts.requirements.length ? 'Add several licences from the requirements master' : 'Add requirements under Masters → Compliance requirements first'}><CheckSquare size={15} /> Add from checklist</button>}
         {canAdd && <button className="btn btn-primary" onClick={() => setForm({ mall_id: f.mall_id ? Number(f.mall_id) : '' })} disabled={!opts.categories.length}><Plus size={15} /> New record</button>}

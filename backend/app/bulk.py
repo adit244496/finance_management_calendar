@@ -39,7 +39,7 @@ from sqlalchemy import func, select
 from .db import db_session
 from .segments import default_segment, segment_names, segment_rank
 from .assets import ensure_assets
-from .models import (ADMIN_ONLY_PERMS, FREQ_LABELS, FREQUENCIES, IMPLIES, PERMISSION_GROUPS, PERMISSION_LABELS, PERMISSIONS, Asset, Company,
+from .models import (ADMIN_ONLY_PERMS, FREQ_LABELS, FREQUENCIES, IMPLIES, OLD_PERM_LABELS, PERMISSION_GROUPS, PERMISSION_LABELS, PERMISSIONS, Asset, Company,
                      ComplianceCategory, ComplianceRequirement, EquipmentCategory, EquipmentItem, Mall, MallEquipment, MallPost,
                      PPMSchedule, Role, Segment, ServiceCategory, ServicePost, User, expand_perms, join_perms,
                      segment_has_footfall)
@@ -68,6 +68,7 @@ class Col:
     help: str = ""
     maxlen: int = 128
     choices: tuple = ()
+    aliases: tuple = ()          # earlier headers still read on upload
 
 
 @dataclass
@@ -93,7 +94,7 @@ def _right_cols():
     for group, items in PERMISSION_GROUPS:
         for key, label in items:
             needs = [PERMISSION_LABELS[i] for i in IMPLIES.get(key, ())]
-            cols.append(Col(label, f"perm:{key}", kind="bool", width=15,
+            cols.append(Col(label, f"perm:{key}", kind="bool", width=15, aliases=OLD_PERM_LABELS.get(key, ()),
                             help=f"{group}. Yes = the role has this right; blank / No = it has not."
                                  + (f" Yes also gives: {', '.join(needs)}." if needs else "")))
     return cols
@@ -321,7 +322,8 @@ def read_workbook(data: bytes):
             if any(any(not _blank(c) for c in r) for r in rows):
                 entry["errors"].append(f"Header row not found - the first column must be '{spec.cols[0].header}'")
             continue
-        wanted = {_norm(c.header): c for c in spec.cols}
+        wanted = {_norm(a): c for c in spec.cols for a in c.aliases}
+        wanted.update({_norm(c.header): c for c in spec.cols})
         colmap = {}
         for j, h in enumerate(rows[header_idx]):
             c = wanted.get(_norm(h))
@@ -353,6 +355,7 @@ class Ctx:
         self.created = set()   # (table, id) of groups (services, categories) created by this upload
         self.updates = set(updates)   # (sheet key, excel row) the uploader chose to update
         self.failed = {}       # sheet key -> [(excel row, values)] of rows with an error (for later sheets' hints)
+        self.alloc_malls = set()   # projects whose equipment allocation this upload touches (PPM units re-synced)
 
     def failed_row(self, sheet_key, match):
         """' – it is on row N of the X sheet, which has an error: fix that row first' when a row with an error on an
@@ -633,6 +636,8 @@ def _alloc(sheet_key, master_key, Cat, Item, Link, fk, qty_attr, cat_key, item_k
         mall = ctx.lookup_mall(code)
         if mall is None:
             raise CellError(f"Unknown project code '{code}'" + ctx.failed_row("projects", lambda r: r["code"].upper() == code))
+        if sheet_key == "equipment_alloc" and mall.id:
+            ctx.alloc_malls.add(mall.id)
         same_master = lambda r: _same_ci(r[cat_key], v[cat_key]) and _same_ci(r[item_key], v[item_key])  # noqa: E731
         cat = _find_cat(Cat, v[cat_key])
         if cat is None:
@@ -1069,6 +1074,9 @@ def _p_ppm(ctx, v, res, seen):
         raise CellError(f"Unknown project code '{code}'" + ctx.failed_row("projects", lambda r: r["code"].upper() == code))
     ensure_assets(mall.id)  # units of the (possibly just uploaded) equipment allocation
     asset = db_session.scalar(select(Asset).where(Asset.mall_id == mall.id, _ilike_eq(Asset.name, v["asset"])))
+    if asset is not None and not asset.is_active:
+        raise CellError(f"'{asset.name}' is not in {code}'s equipment allocation any more (the allocated number of "
+                        f"{asset.item.name} is lower, or it was removed) - check the unit number or Project configuration")
     if asset is None:
         raise CellError(f"Asset '{v['asset']}' not found at {code}. Units are named after the equipment allocation, "
                         f"e.g. 'DG #1' for the first DG - check the name and the number of units allocated"
@@ -1195,6 +1203,9 @@ def run_import(parsed: dict, user, commit: bool, updates=()):
         changes = sum(s["counts"]["create"] + s["counts"]["update"] + s["counts"]["remove"] for s in sheets)
         applied = bool(commit and total_errors == 0 and changes)
         if applied:
+            db_session.flush()
+            for mid in ctx.alloc_malls:   # PPM units follow the uploaded equipment counts
+                ensure_assets(mid)
             db_session.flush()
         else:
             db_session.rollback()
